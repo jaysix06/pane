@@ -1,63 +1,122 @@
-"""Draws Pane's icon: an amber rounded tile with a dot-matrix "P", the same
-mark as the title bar, at every size Windows asks for. Writes
-assets/pane.ico (and assets/pane-256.png for README/release use).
+"""Draws Pane's icon: a white stack of drives on a black tile, shaded only by
+dither (black and white pixels, no greys). Writes every size Windows asks for
+to assets/pane.ico, the 256 px picture to assets/pane-256.png (README and
+releases) and the same picture to ui/images/pane.png (About and Settings).
 
+    pip install pillow numpy
     python scripts/make_icon.py
+
+The title bar's small mark is the same stack as an SVG, in
+ui/components/tabs.luau.
 """
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+import numpy as np
+from PIL import Image
 
-AMBER = (255, 176, 32, 255)
-AMBER_DEEP = (232, 140, 10, 255)
-INK = (26, 19, 7, 255)
+BLACK = (12, 12, 13)
+WHITE = (245, 245, 242)
+# How much of each face is white: the top is lit, the right side is in shade.
+TOP, LEFT, RIGHT = 1.0, 0.5, 0.2
 
-# The "P" as a 3x4 dot grid on a 12-unit canvas (same as tabs.luau's mark).
-DOTS = [(3, 2), (6, 2), (9, 3.2), (3, 5), (9, 5.8), (3, 8), (6, 7), (3, 11)]
+SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+
+# Below 64 px the stack is placed on whole pixels, so its edges step evenly
+# (two across, one down): half the width, a slab's thickness, the distance
+# from one slab to the next, how many slabs, and the top corner's row.
+SMALL = {
+    16: (6, 2, 4, 2, 2),
+    20: (8, 2, 4, 2, 3),
+    24: (8, 2, 4, 3, 3),
+    32: (12, 3, 6, 3, 3),
+    40: (14, 4, 7, 3, 4),
+    48: (16, 5, 8, 3, 6),
+}
+# Under 32 px dither reads as noise: the two sides are flat greys instead.
+FLAT_BELOW = 32
+
+BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + 0.5) / 16
 
 
-def tile(size: int) -> Image.Image:
-    s = size * 4  # supersample, then shrink for smooth edges
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    pad = s * 0.06
-    radius = s * 0.24
-    # Vertical gradient tile.
-    grad = Image.new("RGBA", (s, s))
-    gd = ImageDraw.Draw(grad)
-    for y in range(s):
-        t = y / s
-        c = tuple(int(AMBER[i] + (AMBER_DEEP[i] - AMBER[i]) * t) for i in range(4))
-        gd.line([(0, y), (s, y)], fill=c)
-    mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([pad, pad, s - pad, s - pad], radius=radius, fill=255)
-    img.paste(grad, (0, 0), mask)
-    # A soft top highlight, like the app's machined card edges.
-    hl = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(hl).rounded_rectangle([pad, pad, s - pad, s * 0.5], radius=radius, fill=38)
-    white = Image.new("RGBA", (s, s), (255, 255, 255, 255))
-    img.paste(white, (0, 0), Image.composite(hl, Image.new("L", (s, s), 0), mask))
-    # The dots.
-    inner = s - 2 * pad
-    unit = inner * 0.62 / 12
-    ox = pad + (inner - 12 * unit) / 2 + unit * 0.4
-    oy = pad + (inner - 13 * unit) / 2
-    r = unit * (1.15 if size >= 32 else 1.35)
-    for x, y in DOTS:
-        cx, cy = ox + x * unit, oy + y * unit
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=INK)
-    return img.resize((size, size), Image.LANCZOS)
+def inside(x, y, points):
+    """Which samples are in the convex polygon (its corners anticlockwise)."""
+    ok = np.ones_like(x, dtype=bool)
+    for (ax, ay), (bx, by) in zip(points, points[1:] + points[:1]):
+        ok &= (y - ay) * (bx - ax) - (x - ax) * (by - ay) <= 1e-9
+    return ok
+
+
+def icon(n: int) -> Image.Image:
+    small = n in SMALL
+    img = np.zeros((n, n, 3)) + BLACK
+
+    def samples(k):
+        at = (np.arange(n * k) + 0.5) / k
+        return np.meshgrid(at, at)
+
+    def cover(mask, k):
+        return mask.reshape(n, k, n, k).mean(axis=(1, 3))
+
+    # Small stacks are drawn without smoothing: they sit on whole pixels.
+    k = 1 if small else 8
+    x, y = samples(k)
+
+    def paint(points, colour):
+        c = cover(inside(x, y, points), k)[..., None]
+        img[:] = img * (1 - c) + np.asarray(colour) * c
+
+    def shade(amount):
+        """A face's colour: black and white cells, or a flat grey when tiny."""
+        if n < FLAT_BELOW:
+            grey = {TOP: 1.0, LEFT: 0.66, RIGHT: 0.36}[amount]
+            return np.array(BLACK) * (1 - grey) + np.array(WHITE) * grey
+        cell = max(1, n // 64)
+        i = np.arange(n) // cell % 4
+        lit = amount > BAYER[np.ix_(i, i)]
+        return np.where(lit[..., None], WHITE, BLACK)
+
+    if small:
+        half, thick, step, count, first = SMALL[n]
+        rise = half / 2
+    else:
+        half, rise, thick, step, count, first = 0.33 * n, 0.165 * n, 0.10 * n, 0.155 * n, 3, 0.13 * n
+    cx = n / 2
+    # From the bottom slab up. Each one cuts a dark gap out of the slab below,
+    # short of its top edge, which shows as a white lip.
+    gap = step - 1 if small else 0.124 * n
+    for s in reversed(range(count)):
+        cy = first + rise + s * step
+        west, east = (cx - half, cy), (cx + half, cy)
+        north, south = (cx, cy - rise), (cx, cy + rise)
+
+        def down(p, d):
+            return (p[0], p[1] + d)
+
+        if s < count - 1:
+            paint([north, west, down(west, gap), down(south, gap), down(east, gap), east], BLACK)
+        paint([west, down(west, thick), down(south, thick), south], shade(LEFT))
+        paint([south, down(south, thick), down(east, thick), east], shade(RIGHT))
+        paint([north, west, south, east], shade(TOP))
+
+    # The tile: a rounded square, with a little air round it from 32 px up.
+    pad = 0 if n < 32 else max(1, round(0.04 * n))
+    radius = 0.21 * n
+    tx, ty = samples(8)
+    qx = np.abs(tx - n / 2) - (n / 2 - pad) + radius
+    qy = np.abs(ty - n / 2) - (n / 2 - pad) + radius
+    tile = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) <= radius
+    alpha = cover(tile, 8) * 255
+    return Image.fromarray(np.dstack([img, alpha]).round().astype(np.uint8), "RGBA")
 
 
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
-    assets = root / "assets"
-    assets.mkdir(exist_ok=True)
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    images = [tile(n) for n in sizes]
-    images[-1].save(assets / "pane.ico", sizes=[(n, n) for n in sizes], append_images=images[:-1])
-    images[-1].save(assets / "pane-256.png")
-    print("wrote", assets / "pane.ico")
+    images = [icon(n) for n in SIZES]
+    big = images[-1]
+    big.save(root / "assets/pane.ico", sizes=[(n, n) for n in SIZES], append_images=images[:-1])
+    big.save(root / "assets/pane-256.png")
+    big.save(root / "ui/images/pane.png")
+    print("wrote assets/pane.ico, assets/pane-256.png and ui/images/pane.png")
 
 
 if __name__ == "__main__":

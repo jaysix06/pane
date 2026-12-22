@@ -161,7 +161,16 @@ local function tab_view(tab: state.Tab): Node
 	}
 end
 
--- Pane's mark: a small dot-matrix "P" glyph in a rounded tile.
+-- Pane's mark: the app icon's stack of drives on its black tile. Flat greys
+-- stand in for the icon's dither, as in the smallest sizes of pane.ico
+-- (scripts/make_icon.py). It keeps its own colours whatever the accent is.
+local MARK = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+	.. "<path fill='#F5F5F2' d='M12 3L20 7L12 11L4 7Z"
+	.. "M4 11L5 10.5L12 14L19 10.5L20 11L12 15ZM4 15L5 14.5L12 18L19 14.5L20 15L12 19Z'/>"
+	.. "<path fill='#A6A6A4' d='M4 7L12 11V13.2L4 9.2ZM4 11L12 15V17.2L4 13.2ZM4 15L12 19V21.2L4 17.2Z'/>"
+	.. "<path fill='#605F5F' d='M20 7L12 11V13.2L20 9.2ZM20 11L12 15V17.2L20 13.2ZM20 15L12 19V21.2L20 17.2Z'/>"
+	.. "</svg>"
+
 local function mark(): Node
 	return ui.row {
 		h = 40,
@@ -174,23 +183,10 @@ local function mark(): Node
 			w = 22,
 			h = 22,
 			rounded = "$radius.md",
-			bg = "$accent",
-			shadow = { x = 0, y = 0, blur = 14, spread = 0, color = "$app.glow" },
+			bg = "#0C0C0D",
 			items = "center",
 			justify = "center",
-			ui.svg {
-				code = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'>"
-					.. "<g fill='white'>"
-					.. "<circle cx='3' cy='2' r='1'/><circle cx='6' cy='2' r='1'/><circle cx='9' cy='3.2' r='1'/>"
-					.. "<circle cx='3' cy='5' r='1'/><circle cx='9' cy='5.8' r='1'/>"
-					.. "<circle cx='3' cy='8' r='1'/><circle cx='6' cy='7' r='1'/>"
-					.. "<circle cx='3' cy='11' r='1'/>"
-					.. "</g></svg>",
-				w = 12,
-				h = 12,
-				tint = "$accent.text",
-				aria_hidden = true,
-			},
+			ui.svg { code = MARK, w = 22, h = 22, aria_hidden = true },
 		},
 	}
 end
