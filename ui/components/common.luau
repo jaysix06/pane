@@ -1,6 +1,8 @@
 -- Shared building blocks in Pane's design language.
 
+local state = require("../state")
 local icons = require("./icons")
+local dither = require("./dither")
 
 local M = {}
 
@@ -15,7 +17,8 @@ function M.icon_button(props: {
 	icon_size: number?,
 }): Node
 	local size = props.size or 32
-	return ui.button {
+	local glyph, alive = icons.live(props.icon, props.icon_size or 16)
+	return ui.button(dither.hover({
 		tooltip = props.label,
 		-- Below: above would cover the tab strip.
 		tooltip_placement = { side = "bottom", align = "center", offset = 6 },
@@ -29,7 +32,6 @@ function M.icon_button(props: {
 		w = size,
 		h = size,
 		p = 0,
-		rounded = "$radius.md",
 		bg = if props.active
 			then function()
 				return if (props.active :: () -> boolean)() then "$surface.raised" else "#00000000"
@@ -40,49 +42,97 @@ function M.icon_button(props: {
 				return if (props.active :: () -> boolean)() then "$accent" else "$text.secondary"
 			end
 			else "$text.secondary",
-		hover = { bg = "$hover", color = "$text.primary" },
-		active = { bg = "$pressed" },
+		hover = { color = "$text.primary" },
+		active = { bg = "$accent", color = "$accent.text" },
 		items = "center",
 		justify = "center",
 		shrink = 0,
-		icons.icon(props.icon, props.icon_size or 16),
-	}
+		glyph,
+	}, alive))
 end
 
--- A file icon from Rust's icon service, with a soft placeholder until it arrives.
-function M.file_icon(icon: () -> string, dir: () -> boolean, size: number, large: boolean?): Node
-	return ui.image {
+-- One of Pane's icons at a file's size, by a name that may change.
+local function drawn(size: number, name: () -> string): Node
+	return ui.svg {
 		src = function()
-			return (if large then "host:l/" else "host:s/") .. icon()
+			return if size >= 28 then icons.big_src(name()) else icons.src(name())
 		end,
 		w = size,
 		h = size,
-		fit = "contain",
 		shrink = 0,
-		fallback = ui.div {
+		tint = "$text.primary",
+		aria_hidden = true,
+	}
+end
+
+-- A file's icon: Pane's own for folders and file types, the program's own,
+-- dithered, for what has one (programs, shortcuts, icon files), from Rust's
+-- icon service. `size` is 16, or the size of a tile (48, 64, 96, 128).
+function M.file_icon(icon: () -> string, dir: () -> boolean, size: number, large: boolean?): Node
+	local function own(): string?
+		return icons.for_file(icon(), dir())
+	end
+	return ui.show(
+		function()
+			return own() ~= nil
+		end,
+		drawn(size, function()
+			return own() or "file"
+		end),
+		ui.image {
+			src = function()
+				return (if large then "host:l/" else "host:s/") .. icon()
+			end,
 			w = size,
 			h = size,
-			items = "center",
-			justify = "center",
-			color = "$text.tertiary",
-			icons.icon(if dir() then "folder" else "doc", size * 0.8),
-		},
-	}
+			fit = "contain",
+			shrink = 0,
+			dither = 1,
+			fallback = drawn(size, function()
+				return "app"
+			end),
+		}
+	)
 end
 
 -- A grid tile's picture: the file's thumbnail once it is made (host:t/...),
--- its shell icon until then and for files without one.
+-- dithered unless Settings → Thumbnails says otherwise; its icon until then
+-- and for files without one.
 function M.thumbnail(thumb: () -> string, icon: () -> string, dir: () -> boolean, size: number): Node
-	return ui.image {
-		src = function()
-			local t = thumb()
-			return if t ~= "" then "host:" .. t else "host:l/" .. icon()
-		end,
+	-- The thumbnail that has loaded: Windows can't make one for every file,
+	-- and one that never comes draws nothing.
+	local loaded = ui.use_state("")
+	local function picture(dots: number?): Node
+		return ui.image {
+			src = function()
+				local t = thumb()
+				return if t ~= "" then "host:" .. t else ""
+			end,
+			on_load = function()
+				loaded:set(thumb())
+			end,
+			absolute = true,
+			left = 0,
+			top = 0,
+			w = size,
+			h = size,
+			fit = "contain",
+			dither = dots,
+			saturate = if dots then 0 else 1,
+		}
+	end
+	return ui.div {
+		relative = true,
 		w = size,
 		h = size,
-		fit = "contain",
 		shrink = 0,
-		fallback = M.file_icon(icon, dir, size, true),
+		ui.show(function()
+			local t = thumb()
+			return t == "" or loaded:get() ~= t
+		end, M.file_icon(icon, dir, size, true)),
+		ui.show(function()
+			return state.setting("dither_pictures") ~= false
+		end, picture(1), picture(nil)),
 	}
 end
 
@@ -103,8 +153,8 @@ end
 
 -- Menus -------------------------------------------------------------------
 -- Every menu in Pane (right-click, the toolbar's, the sidebar's) is drawn
--- the same way: a raised warm panel with the machined top edge, rows with
--- an icon column, the label and the key that does it in mono.
+-- the same way: a framed black panel, rows with an icon column, the label
+-- and the key that does it. The row under the pointer is inverted.
 
 -- The panel's look: `context_menu_style` on whatever opens one.
 M.menu_style = {
@@ -112,12 +162,9 @@ M.menu_style = {
 	p = 4,
 	gap = 0,
 	items = "stretch",
-	rounded = "$radius.lg",
 	bg = "$surface.overlay",
 	border = 1,
-	border_color = "$border.subtle",
-	shadow = "$shadow.lg",
-	inset_shadow = { x = 0, y = 1, color = "$app.highlight" },
+	border_color = "$border.strong",
 }
 
 -- The same look as props for a `ui.menu` / `ui.submenu`.
@@ -134,12 +181,11 @@ end
 local function entry_look(props: { [any]: any }): { [any]: any }
 	props.h = 28
 	props.px = 8
-	props.rounded = "$radius.md"
 	props.text_size = 13
 	props.color = "$text.primary"
 	props.bg = "#00000000"
-	props.hover = { bg = "$hover" }
-	props.focus = { bg = "$hover", border = 0 }
+	props.hover = { bg = "$accent", color = "$accent.text" }
+	props.focus = { bg = "$accent", color = "$accent.text", border = 0 }
 	return props
 end
 
@@ -150,7 +196,7 @@ export type EntryOptions = {
 	checked: (() -> boolean)?,
 	-- The key that does it ("Ctrl+C"), shown at the end.
 	key: (() -> string)?,
-	-- Destructive: the icon and label in the danger colour.
+	-- Destructive: its label is bold.
 	danger: boolean?,
 	-- Ends in a "›" (a submenu's row).
 	more: boolean?,
@@ -159,17 +205,14 @@ export type EntryOptions = {
 -- A menu row: [icon] label ........ key
 function M.menu_entry(label: string, on_click: (() -> ())?, opts: EntryOptions?): Node
 	local o: EntryOptions = opts or {}
-	local tint = if o.danger then "$danger" else "$text.secondary"
 	local mark: Node = if o.checked
 		then ui.div {
-			w = 14,
-			color = "$accent",
-			ui.show(o.checked, icons.icon("check", 14)),
+			w = 16,
+			ui.show(o.checked, icons.icon("check", 16)),
 		}
 		else ui.div {
-			w = 14,
-			color = tint,
-			ui.show(o.icon ~= nil, icons.icon(o.icon or "dots", 14)),
+			w = 16,
+			ui.show(o.icon ~= nil, icons.icon(o.icon or "dots", 16)),
 		}
 	return ui.menu_item(entry_look {
 		label = label,
@@ -179,17 +222,16 @@ function M.menu_entry(label: string, on_click: (() -> ())?, opts: EntryOptions?)
 			items = "center",
 			w_full = true,
 			mark,
-			ui.text { label, grow = 1, color = if o.danger then "$danger" else "$text.primary" },
+			ui.text { label, grow = 1, weight = if o.danger then 600 else 400 },
 			if o.key
 				then ui.text {
 					o.key,
-					font = "$font.mono",
 					text_size = 11,
-					color = "$text.tertiary",
+					opacity = 0.6,
 					pl = 20,
 				}
 				else nil,
-			if o.more then ui.div { color = "$text.tertiary", pl = 12, icons.icon("chevron", 12) } else nil,
+			if o.more then ui.div { pl = 12, icons.icon("chevron", 12) } else nil,
 		},
 	})
 end
@@ -213,14 +255,58 @@ function M.menu_line(): Node
 	return ui.separator { h = 1, my = 4, mx = 6, bg = "$border.subtle" }
 end
 
--- A raised card with Pane's machined top edge.
+-- One of a few options side by side, the chosen one inverted. (zgx's own
+-- segmented control has rounded corners that can't be turned off.)
+function M.segmented(props: {
+	label: string,
+	options: { { label: string, value: any } },
+	value: () -> any,
+	on_change: (value: any) -> (),
+}): Node
+	local row: { [any]: any } = {
+		role = "radiogroup",
+		label = props.label,
+		focus_group = "horizontal",
+		border = 1,
+		border_color = "$border.strong",
+		shrink = 0,
+		self = "start",
+	}
+	for i, o in props.options do
+		local function chosen(): boolean
+			return props.value() == o.value
+		end
+		row[i] = ui.row(dither.hover({
+			role = "radio",
+			focusable = true,
+			label = o.label,
+			checked = chosen,
+			on_click = function()
+				props.on_change(o.value)
+			end,
+			h = 28,
+			px = 14,
+			items = "center",
+			border_sides = { 0, 0, 0, if i > 1 then 1 else 0 },
+			border_color = "$border.strong",
+			bg = function()
+				return if chosen() then "$accent" else "#00000000"
+			end,
+			color = function()
+				return if chosen() then "$accent.text" else "$text.secondary"
+			end,
+			ui.text { o.label },
+		}))
+	end
+	return ui.row(row)
+end
+
+-- A framed card.
 function M.card(props: { [string]: any }): Node
 	local node = table.clone(props)
-	node.bg = node.bg or "$surface.raised"
-	node.rounded = node.rounded or "$radius.lg"
+	node.bg = node.bg or "$surface.base"
 	node.border = node.border or 1
 	node.border_color = node.border_color or "$border.subtle"
-	node.inset_shadow = node.inset_shadow or { x = 0, y = 1, color = "$app.highlight" }
 	return ui.column(node)
 end
 
@@ -235,21 +321,8 @@ function M.caption(text: string): Node
 	}
 end
 
--- The amber LED pip at a selected row's left edge.
-function M.pip(on: () -> boolean): Node
-	return ui.div {
-		absolute = true,
-		left = 0,
-		top = 7,
-		bottom = 7,
-		w = 3,
-		rounded = "$radius.full",
-		bg = "$app.pip",
-		shadow = { x = 0, y = 0, blur = 8, spread = 0, color = "$app.glow" },
-		opacity = function()
-			return if on() then 1 else 0
-		end,
-	}
-end
+-- The mark of the current place or a selected item: put it first in a
+-- relative row.
+M.pip = dither.selected
 
 return M

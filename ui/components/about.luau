@@ -35,7 +35,6 @@ local function button(label: string, icon: string?, on_click: () -> (), props: {
 		h = 32,
 		gap = 6,
 		items = "center",
-		rounded = "$radius.md",
 		bg = "$surface.raised",
 		border = 1,
 		border_color = "$border.subtle",
@@ -47,7 +46,7 @@ local function button(label: string, icon: string?, on_click: () -> (), props: {
 	end
 	local children: { any } = {}
 	if icon then
-		table.insert(children, icons.icon(icon, 14))
+		table.insert(children, icons.icon(icon, 16))
 	end
 	table.insert(children, ui.text { label })
 	for i, c in children do
@@ -164,7 +163,6 @@ local function default_switch(): Node
 		p = 12,
 		gap = 12,
 		items = "center",
-		rounded = "$radius.md",
 		bg = "$surface.sunken",
 		border = 1,
 		border_color = "$border.subtle",
@@ -188,16 +186,12 @@ local function default_switch(): Node
 			w = 40,
 			h = 22,
 			shrink = 0,
-			rounded = "$radius.full",
 			bg = function()
 				return if on() then "$accent" else "$surface.raised"
 			end,
 			border = 1,
 			border_color = function()
 				return if on() then "$accent" else "$border.strong"
-			end,
-			shadow = function()
-				return if on() then { x = 0, y = 0, blur = 10, spread = 0, color = "$app.glow" } else false
 			end,
 			relative = true,
 			ui.div {
@@ -208,7 +202,6 @@ local function default_switch(): Node
 				end,
 				w = 14,
 				h = 14,
-				rounded = "$radius.full",
 				bg = function()
 					return if on() then "$accent.text" else "$text.secondary"
 				end,
@@ -239,7 +232,7 @@ local function links(): Node
 	return ui.row {
 		w_full = true,
 		gap = 6,
-		wrap = true,
+		flex_wrap = true,
 		link("GitHub", "repo"),
 		link("Release notes", "releases"),
 		link("Report an issue", "issues"),
@@ -254,7 +247,6 @@ local function license_list(): Node
 		h = 180,
 		w_full = true,
 		scrollbar = true,
-		rounded = "$radius.md",
 		bg = "$surface.sunken",
 		border = 1,
 		border_color = "$border.subtle",
@@ -296,11 +288,8 @@ local function body(): Node
 		p = 24,
 		gap = 20,
 		bg = "$surface.overlay",
-		rounded = "$radius.xl",
 		border = 1,
-		border_color = "$border.subtle",
-		shadow = "$shadow.lg",
-		inset_shadow = { x = 0, y = 1, color = "$app.highlight" },
+		border_color = "$border.strong",
 		header(),
 		ui.row {
 			gap = 8,

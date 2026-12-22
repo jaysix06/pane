@@ -1,5 +1,6 @@
 -- The Storage Overview: Pane's home. A hero card with a counting readout,
--- the live scan path, the LED dot-matrix meter and its legend (hover to
+-- the live scan path, the block meter and its legend (each category a
+-- pattern; hover to
 -- isolate a category, click to see its biggest places), drive chips, and
 -- the "things you can clear" cards. Rust: crates/pane-app/src/storage.rs.
 
@@ -7,8 +8,10 @@ local state = require("../state")
 local theme = require("../theme")
 local common = require("./common")
 local icons = require("./icons")
+local dither = require("./dither")
 local meter = require("./meter")
 local confirm = require("./confirm")
+local toast = require("./toast")
 
 local motion = theme.motion(state.setting)
 local hovered = ui.state("overview_hover", 0)
@@ -34,10 +37,6 @@ local function field(name: string): () -> any
 	return function()
 		return (state.storage:get() or {})[name]
 	end
-end
-
-local function glow(): number
-	return (state.setting("glow") or 70) / 100
 end
 
 -- A path shortened in the middle to about `max` characters, keeping the
@@ -66,21 +65,6 @@ local function category_meta(id: string)
 	return theme.categories[theme.category_index[id] or 11]
 end
 
--- Hairline grid with a glow in the accent colour, behind everything.
-local backdrop = ui.shader([[
-fn fill(input: FillInput) -> vec4<f32> {
-	let pitch = 28.0;
-	let g = abs(fract(input.p / pitch) - vec2<f32>(0.5)) * pitch;
-	let line = 1.0 - smoothstep(0.0, 1.0 / max(input.scale, 1.0), min(g.x, g.y) - (pitch * 0.5 - 0.5));
-	let uv = input.p / max(input.size, vec2<f32>(1.0));
-	let centre = length((uv - vec2<f32>(0.5, 0.18)) * vec2<f32>(1.0, 1.6));
-	let warm = exp(-centre * centre * 3.0);
-	// params[0]: the accent; params[1].x: how strong.
-	let tint = input.params[0].rgb;
-	let a = input.params[1].x;
-	return vec4<f32>(tint, line * a * 0.6 + warm * a * 1.4);
-}]])
-
 -- Drive chips ---------------------------------------------------------------
 
 local function drive_chip(d: any): Node
@@ -92,8 +76,7 @@ local function drive_chip(d: any): Node
 		py = 8,
 		gap = 12,
 		items = "center",
-		rounded = "$radius.lg",
-		bg = if d.selected then "$surface.raised" else "#00000000",
+		bg = "$surface.base",
 		border = 1,
 		border_color = if d.selected then "$border.strong" else "$border.subtle",
 		hover = { bg = "$hover" },
@@ -102,7 +85,7 @@ local function drive_chip(d: any): Node
 			ui.row {
 				gap = 8,
 				items = "center",
-				ui.div { color = if d.selected then "$accent" else "$text.secondary", icons.icon("drive", 15) },
+				icons.icon("drive", 16),
 				ui.text { d.label, literal = true, weight = 500 },
 			},
 			meter.meter {
@@ -112,14 +95,11 @@ local function drive_chip(d: any): Node
 						total = d.total,
 					}
 				end,
-				glow = function()
-					return glow() * 0.6
-				end,
 				motion = motion,
-				dot = 3,
-				gap = 1.5,
+				dot = 4,
+				gap = 1,
 				w = 150,
-				h = 8,
+				h = 9,
 				label = `{d.label}: {d.used_text} of {d.total_text}`,
 			},
 			ui.text { `{d.used_text} of {d.total_text}`, literal = true, font = "$font.mono", text_size = 11, color = "$text.tertiary" },
@@ -177,13 +157,11 @@ local function mode_badge(): Node
 		items = "center",
 		px = 8,
 		h = 22,
-		rounded = "$radius.full",
 		border = 1,
 		border_color = "$border.subtle",
 		ui.div {
 			w = 6,
 			h = 6,
-			rounded = "$radius.full",
 			bg = function()
 				return if storage().mode == "instant" then "$accent" else "$text.tertiary"
 			end,
@@ -215,7 +193,6 @@ local function rescan_button(): Node
 		h = 32,
 		gap = 8,
 		items = "center",
-		rounded = "$radius.md",
 		bg = "$surface.sunken",
 		border = 1,
 		border_color = "$border.subtle",
@@ -233,7 +210,7 @@ local function rescan_button(): Node
 					end
 				end)
 			end,
-			icons.icon("refresh", 14),
+			icons.icon("refresh", 16),
 		},
 		ui.text {
 			function()
@@ -267,7 +244,6 @@ local function legend_item(c: any, index: number): Node
 		items = "center",
 		px = 10,
 		py = 8,
-		rounded = "$radius.md",
 		hover = { bg = "$hover" },
 		opacity = ui.tween(ui.computed(dim), { from = 1, to = 0.38, duration = 160 }),
 		on_hover = function(inside: boolean)
@@ -282,15 +258,8 @@ local function legend_item(c: any, index: number): Node
 		on_click = function()
 			ui.invoke("storage_drill", c.id)
 		end,
-		ui.div {
-			w = 26,
-			h = 26,
-			rounded = "$radius.md",
-			bg = theme.alpha(c.color, 0.14),
-			items = "center",
-			justify = "center",
-			icons.icon(c.icon, 14, c.color),
-		},
+		dither.swatch(index),
+		icons.icon(c.icon, 16),
 		ui.text { c.label, grow = 1, min_w = 0, truncate = true },
 		ui.text {
 			function()
@@ -374,10 +343,9 @@ local function hero(): Node
 					return storage().phase == "scanning"
 				end,
 				highlight = highlighted,
-				glow = glow,
 				motion = motion,
-				dot = 7,
-				gap = 3,
+				dot = 8,
+				gap = 2,
 				w_full = true,
 				h = 108,
 				label = function()
@@ -449,8 +417,6 @@ local function drill_panel(): Node
 				common.icon_button { label = "Close", icon = "close", on_click = ui.action("storage_drill", nil :: any), size = 28 },
 			},
 			ui.each(items, function(item: any, index: number)
-				local d = storage().drill
-				local colour = if d then category_meta(d.id).color else "#FFB020"
 				return ui.row {
 					role = "button",
 					label = `{item.path}, {item.text}`,
@@ -459,7 +425,6 @@ local function drill_panel(): Node
 					items = "center",
 					px = 8,
 					py = 7,
-					rounded = "$radius.md",
 					hover = { bg = "$hover" },
 					on_click = function()
 						ui.invoke("storage_open", item.path)
@@ -478,13 +443,11 @@ local function drill_panel(): Node
 						ui.div {
 							w_full = true,
 							h = 3,
-							rounded = "$radius.full",
 							bg = "$app.led_off",
 							ui.div {
 								h_full = true,
 								w = `{math.max(1, math.floor(item.bar * 100))}%`,
-								rounded = "$radius.full",
-								bg = colour,
+								bg = "$accent",
 							},
 						},
 						ui.text {
@@ -496,7 +459,7 @@ local function drill_panel(): Node
 							truncate = true,
 						},
 					},
-					ui.div { color = "$text.tertiary", icons.icon("external", 14) },
+					ui.div { color = "$text.tertiary", icons.icon("external", 16) },
 				}
 			end),
 		}
@@ -506,16 +469,16 @@ end
 -- Cleanup -----------------------------------------------------------------------
 
 local CLEANUP = {
-	recycle_bin = { title = "Recycle Bin", icon = "trash", colour = "#FF5D4D", hint = "Deleted files still using space." },
-	temp = { title = "Temporary files", icon = "broom", colour = "#E8D35A", hint = "Left behind by apps and installers." },
-	caches = { title = "App & browser caches", icon = "bolt", colour = "#FFB020", hint = "Rebuilt automatically when needed." },
-	large_files = { title = "Large files", icon = "sparkle", colour = "#C58CFF", hint = "Files over 1 GB." },
-	old_downloads = { title = "Old downloads", icon = "download", colour = "#7FA8FF", hint = "Untouched for 90+ days." },
-	dev_builds = { title = "Build folders", icon = "code", colour = "#5EC8FF", hint = "node_modules and target folders." },
+	recycle_bin = { title = "Recycle Bin", icon = "trash", hint = "Deleted files still using space." },
+	temp = { title = "Temporary files", icon = "broom", hint = "Left behind by apps and installers." },
+	caches = { title = "App & browser caches", icon = "bolt", hint = "Rebuilt automatically when needed." },
+	large_files = { title = "Large files", icon = "sparkle", hint = "Files over 1 GB." },
+	old_downloads = { title = "Old downloads", icon = "download", hint = "Untouched for 90+ days." },
+	dev_builds = { title = "Build folders", icon = "code", hint = "node_modules and target folders." },
 }
 
 local function cleanup_card(c: any): Node
-	local meta = CLEANUP[c.id] or { title = c.id, icon = "dots", colour = "#888888", hint = "" }
+	local meta = CLEANUP[c.id] or { title = c.id, icon = "dots", hint = "" }
 	local empty = c.bytes <= 0
 	local top = c.items and c.items[1]
 	return common.card {
@@ -532,11 +495,11 @@ local function cleanup_card(c: any): Node
 			ui.div {
 				w = 30,
 				h = 30,
-				rounded = "$radius.md",
-				bg = theme.alpha(meta.colour, 0.14),
+				border = 1,
+				border_color = "$border.strong",
 				items = "center",
 				justify = "center",
-				icons.icon(meta.icon, 16, meta.colour),
+				icons.icon(meta.icon, 16),
 			},
 			ui.column {
 				grow = 1,
@@ -558,7 +521,7 @@ local function cleanup_card(c: any): Node
 			},
 		},
 		ui.text {
-			if top then short_path(top.path, 52) else " ",
+			if top then short_path(top.path, 40) else " ",
 			literal = true,
 			font = "$font.mono",
 			text_size = 10.5,
@@ -574,7 +537,6 @@ local function cleanup_card(c: any): Node
 				on_click = ui.action("cleanup_review", c.id),
 				px = 12,
 				h = 28,
-				rounded = "$radius.md",
 				bg = "$surface.sunken",
 				border = 1,
 				border_color = "$border.subtle",
@@ -588,10 +550,9 @@ local function cleanup_card(c: any): Node
 					on_click = ui.action("empty_recycle_bin"),
 					px = 12,
 					h = 28,
-					rounded = "$radius.md",
-					bg = theme.alpha("#FF5D4D", 0.14),
-					color = "$danger",
-					hover = { bg = theme.alpha("#FF5D4D", 0.22) },
+					bg = "$accent",
+					color = "$accent.text",
+					hover = { bg = "$accent.hover" },
 					ui.text { "Empty…", text_size = 12.5 },
 				}
 			),
@@ -613,10 +574,9 @@ local function cleanup_card(c: any): Node
 					end,
 					px = 12,
 					h = 28,
-					rounded = "$radius.md",
-					bg = theme.alpha("#FF5D4D", 0.14),
-					color = "$danger",
-					hover = { bg = theme.alpha("#FF5D4D", 0.22) },
+					bg = "$accent",
+					color = "$accent.text",
+					hover = { bg = "$accent.hover" },
 					ui.text { "Clear…", text_size = 12.5 },
 				}
 			),
@@ -668,16 +628,13 @@ local function instant_banner(): Node
 			items = "center",
 			px = 16,
 			py = 12,
-			rounded = "$radius.lg",
-			bg = "$selection.item",
+			bg = "$surface.base",
 			border = 1,
-			border_color = "$focus.ring",
+			border_color = "$border.strong",
 			ui.div {
 				w = 30,
 				h = 30,
-				rounded = "$radius.md",
 				bg = "$accent",
-				shadow = { x = 0, y = 0, blur = 14, spread = 0, color = "$app.glow" },
 				items = "center",
 				justify = "center",
 				icons.icon("bolt", 16, "$accent.text"),
@@ -699,7 +656,6 @@ local function instant_banner(): Node
 				on_click = ui.action("enable_instant_scan"),
 				px = 14,
 				h = 32,
-				rounded = "$radius.md",
 				bg = "$accent",
 				color = "$accent.text",
 				hover = { bg = "$accent.hover" },
@@ -716,7 +672,7 @@ ui.effect(function()
 	local t = (state.storage:get() or {}).toast
 	if t and t.at ~= last_toast then
 		last_toast = t.at
-		ui.toast { title = t.message, duration = 5 }
+		toast.show(t.message)
 	end
 end)
 
@@ -744,13 +700,14 @@ return function(): Node
 		w_full = true,
 		min_h = 0,
 		scrollbar = true,
-		bg_shader = backdrop,
-		-- Grid and glow in the accent from Settings (the token follows it), faint.
-		shader_params = { "$accent", { 0.05, 0, 0, 0 } },
+		ui.column {
+			w_full = true,
+			relative = true,
+			items = "center",
+		dither.field(260),
 		ui.column {
 			w_full = true,
 			max_w = 1080,
-			self = "center",
 			px = 28,
 			py = 24,
 			gap = 18,
@@ -760,6 +717,7 @@ return function(): Node
 			drill_panel(),
 			first_run(),
 			cleanup_section(),
+		},
 		},
 	}
 end

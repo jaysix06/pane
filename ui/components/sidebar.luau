@@ -1,11 +1,12 @@
 -- The sidebar: Overview (the storage home), pinned folders, the user's
--- folders, and drives with mini dot-matrix meters. The current place gets
--- an amber LED pip. Ctrl+click or middle click opens in a new tab.
+-- folders, and drives with small block meters. The current place gets the
+-- dither of a selected item. Ctrl+click or middle click opens in a new tab.
 
 local state = require("../state")
 local theme = require("../theme")
 local common = require("./common")
 local icons = require("./icons")
+local dither = require("./dither")
 local meter = require("./meter")
 local update_modal = require("./update_modal")
 local about = require("./about")
@@ -28,12 +29,12 @@ local function open_place(path: string)
 	end
 end
 
--- One row: pip, icon (shell icon or one of Pane's), label.
+-- One row: icon and label.
 local function row(props: {
 	label: string,
 	path: string,
 	here: () -> boolean,
-	icon: Node,
+	icon: string,
 	extra: Node?,
 	-- Shown in place of the plain label (a drive's name and free space).
 	title: Node?,
@@ -51,7 +52,8 @@ local function row(props: {
 			ui.invoke("drop", { paths = paths, target = props.path, copy = ui.modifiers.control:peek() })
 		end
 	end
-	return ui.row {
+	local glyph, alive = icons.live(props.icon, 16)
+	return ui.row(dither.hover({
 		role = "link",
 		label = props.label,
 		selected = props.here,
@@ -62,14 +64,10 @@ local function row(props: {
 		pr = 8,
 		gap = 10,
 		items = "center",
-		rounded = "$radius.md",
-		bg = function()
-			return if props.here() then "$selection.item" else "#00000000"
-		end,
 		color = function()
 			return if props.here() then "$text.primary" else "$text.secondary"
 		end,
-		hover = { bg = "$hover", color = "$text.primary" },
+		hover = { color = "$text.primary" },
 		on_click = if props.on_open
 			then function()
 				(props.on_open :: () -> ())()
@@ -107,7 +105,7 @@ local function row(props: {
 		context_menu = props.menu,
 		context_menu_style = common.menu_style,
 		common.pip(props.here),
-		props.icon,
+		glyph,
 		ui.column {
 			grow = 1,
 			min_w = 0,
@@ -115,8 +113,19 @@ local function row(props: {
 			props.title or ui.text { props.label, literal = true, truncate = true },
 			props.extra,
 		},
-	}
+	}, alive))
 end
+
+-- The person's own folders have icons of their own; a pinned one is a folder.
+local FOLDER_ICONS: { [string]: string } = {
+	Home = "home",
+	Desktop = "desktop",
+	Downloads = "download",
+	Documents = "doc",
+	Pictures = "image",
+	Music = "music",
+	Videos = "video",
+}
 
 local function place_row(place: state.Place): Node
 	local here = is_here(place.path)
@@ -124,11 +133,7 @@ local function place_row(place: state.Place): Node
 		label = place.label,
 		path = place.path,
 		here = here,
-		icon = common.file_icon(function()
-			return place.icon
-		end, function()
-			return true
-		end, 18),
+		icon = FOLDER_ICONS[place.label] or "folder",
 		menu = function()
 			return {
 				common.menu_entry("Open in new tab", function()
@@ -160,10 +165,10 @@ local function on_drive(place: state.Place): () -> boolean
 	end
 end
 
--- A drive: its name with the free space right-aligned, a row of LEDs
+-- A drive: its name with the free space right-aligned, a row of blocks
 -- (its category breakdown once the Overview has scanned it), and
 -- "352 of 476 GB used". The drive the folder on screen is on gets a
--- brighter name and amber free space.
+-- bold name and brighter free space.
 local function drive_row(place: state.Place): Node
 	local here = is_here(place.path)
 	local current = on_drive(place)
@@ -171,12 +176,8 @@ local function drive_row(place: state.Place): Node
 		label = place.label,
 		path = place.path,
 		here = here,
-		h = 58,
-		icon = common.file_icon(function()
-			return place.icon
-		end, function()
-			return true
-		end, 18),
+		h = 62,
+		icon = "drive",
 		title = ui.row {
 			w_full = true,
 			gap = 8,
@@ -210,14 +211,11 @@ local function drive_row(place: state.Place): Node
 				data = function()
 					return meter.drive_data(state.storage:get(), string.sub(place.path, 1, 2), place.used or 0)
 				end,
-				glow = function()
-					return (state.setting("glow") or 70) / 100 * (if current() then 0.8 else 0.5)
-				end,
 				motion = theme.motion(state.setting),
-				dot = 4.5,
+				dot = 4,
 				gap = 2,
 				w_full = true,
-				h = 6,
+				h = 10,
 				label = `{place.label}: {math.floor((place.used or 0) * 100)}% used`,
 			},
 			ui.text {
@@ -251,7 +249,7 @@ local function recycle_row(): Node
 				label = "Recycle Bin",
 				path = "::recycle",
 				here = state.in_recycle,
-				icon = ui.div { color = "$text.secondary", icons.icon("trash", 18) },
+				icon = "trash",
 				h = 44,
 				extra = ui.text {
 					function()
@@ -323,7 +321,7 @@ local function places_field(name: string): () -> { state.Place }
 	end
 end
 
--- The update card: anchored at the sidebar's foot in the signature colour
+-- The update card: anchored at the sidebar's foot inverted
 -- while a newer release is out. It follows the update's phase: available
 -- ("Get the update" downloads it and shows the dialog), downloading (its
 -- progress; click to see the dialog), ready ("Update now"), or failed.
@@ -335,13 +333,12 @@ local function card_button(label: string, icon: string, on_click: () -> ()): Nod
 		w_full = true,
 		h = 30,
 		gap = 6,
-		rounded = "$radius.md",
-		bg = "#0000002E",
-		color = "$accent.text",
-		hover = { bg = "#00000047" },
+		bg = "$accent.text",
+		color = "$accent",
+		hover = { opacity = 0.8 },
 		items = "center",
 		justify = "center",
-		icons.icon(icon, 14, "$accent.text"),
+		icons.icon(icon, 16),
 		ui.text { label, weight = 600, text_size = 12.5 },
 	}
 end
@@ -367,11 +364,8 @@ local function update_card(): Node
 			w_full = true,
 			p = 12,
 			gap = 10,
-			rounded = "$radius.lg",
 			bg = "$accent",
 			color = "$accent.text",
-			shadow = { x = 0, y = 6, blur = 22, spread = 0, color = "$app.glow" },
-			inset_shadow = { x = 0, y = 1, color = "#FFFFFF33" },
 			role = "status",
 			label = function()
 				return `{titles[phase()] or ""}: Pane {u().version or ""}`
@@ -410,10 +404,9 @@ local function update_card(): Node
 						w = 22,
 						h = 22,
 						p = 0,
-						rounded = "$radius.sm",
 						bg = "#00000000",
 						color = "$accent.text",
-						hover = { bg = "#0000001F" },
+						hover = { opacity = 0.6 },
 						items = "center",
 						justify = "center",
 						icons.icon("close", 12, "$accent.text"),
@@ -443,16 +436,15 @@ local function update_card(): Node
 				end,
 				ui.div {
 					w_full = true,
-					h = 4,
-					rounded = "$radius.full",
-					bg = "#00000033",
+					h = 6,
+					border = 1,
+					border_color = "$accent.text",
 					overflow = "hidden",
 					ui.div {
 						h_full = true,
 						w = function()
 							return `{math.max(2, math.floor((u().progress or 0) * 100))}%`
 						end,
-						rounded = "$radius.full",
 						bg = "$accent.text",
 					},
 				}
@@ -474,6 +466,7 @@ end
 -- The sidebar's foot, as in Windows 11's own apps: Settings always one
 -- click away (it was only in More), and About beside it.
 local function footer(): Node
+	local gear, gear_alive = icons.live("settings", 16)
 	return ui.row {
 		w_full = true,
 		px = 8,
@@ -481,7 +474,7 @@ local function footer(): Node
 		pb = 8,
 		gap = 2,
 		items = "center",
-		ui.button {
+		ui.button(dither.hover({
 			label = "Settings",
 			tooltip = shortcuts.hint("settings"),
 			on_click = function()
@@ -492,14 +485,13 @@ local function footer(): Node
 			px = 12,
 			gap = 10,
 			items = "center",
-			rounded = "$radius.md",
 			bg = "#00000000",
 			color = "$text.secondary",
-			hover = { bg = "$hover", color = "$text.primary" },
-			active = { bg = "$pressed" },
-			icons.icon("settings", 17),
+			hover = { color = "$text.primary" },
+			active = { bg = "$accent", color = "$accent.text" },
+			gear,
 			ui.text { "Settings", text_size = 13, grow = 1 },
-		},
+		}, gear_alive)),
 		common.icon_button { label = "About Pane", icon = "info", on_click = about.show, size = 32 },
 	}
 end
@@ -526,7 +518,7 @@ return function(): Node
 					local n = state.nav:get()
 					return n ~= nil and n.overview == true
 				end,
-				icon = ui.div { color = "$accent", icons.icon("overview", 18) },
+				icon = "overview",
 			},
 		},
 		section("Quick access", places_field("pinned"), place_row),
@@ -543,7 +535,7 @@ return function(): Node
 					local n = state.nav:get()
 					return n ~= nil and n.this_pc == true
 				end,
-				icon = ui.div { color = "$text.secondary", icons.icon("computer", 18) },
+				icon = "computer",
 			},
 			ui.each(ui.computed(places_field("drives")), function(place: state.Place)
 				return drive_row(place)

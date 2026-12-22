@@ -3,40 +3,21 @@
 -- screen are built, so 100,000 items cost what 30 do.
 
 local state = require("../state")
-local theme = require("../theme")
 local common = require("./common")
+local dither = require("./dither")
 local commands = require("./commands")
 local shortcuts = require("../shortcuts")
 
-local motion = theme.motion(state.setting)
-
--- When the current folder's rows last changed: rows mounting soon after
--- fade in with a short stagger (scrolling later mounts rows without it).
-local loaded_at = 0
-ui.effect(function()
-	state.rows:len()
-	state.nav:get()
-	loaded_at = ui.now()
-end)
-
-local function entrance(index: () -> number)
-	return function(el)
-		if not motion() or ui.now() - loaded_at > 350 then
-			return
-		end
-		local i = math.min(index(), 24)
-		anime.animate(el, {
-			opacity = { 0, 1 },
-			translateY = { 6, 0 },
-			duration = 280,
-			delay = (i - 1) * 12,
-			ease = "out(3)",
-		})
-	end
+-- Row heights: Settings → Appearance → Density.
+local function compact(): boolean
+	return state.setting("density") == "compact"
 end
-
-local DETAILS_ROW = 30
-local LIST_ROW = 26
+local function details_h(): number
+	return if compact() then 24 else 30
+end
+local function list_h(): number
+	return if compact() then 22 else 26
+end
 -- Date modified, Kind and Size have widths the header's handles drag
 -- (saved as settings); Name takes the rest.
 local COL_SETTING = { date = "col_date", type = "col_kind", size = "col_size" }
@@ -325,7 +306,6 @@ local function tile_size(): (number, number)
 	return icon + 48, icon + 52
 end
 
-
 -- Drag-select ---------------------------------------------------------------
 -- A press on empty space (in details view, anywhere on a row but its icon
 -- and name, as in Explorer) and a drag draws a rectangle; the items it
@@ -467,7 +447,7 @@ local function covered(r: Rect): { { number } }
 		end
 		return out
 	end
-	local row_h = if state.view() == "list" then LIST_ROW else DETAILS_ROW
+	local row_h = if state.view() == "list" then list_h() else details_h()
 	local starts = group_starts()
 	local bottom = row_top(n + 1, row_h, starts)
 	if yb < LIST_PY or ya >= bottom then
@@ -654,7 +634,6 @@ local function marquee_box(): Node
 				bg = "$selection.item",
 				border = 1,
 				border_color = "$accent",
-				rounded = 2,
 			},
 		}
 	)
@@ -680,11 +659,9 @@ local function item_handlers(index: () -> number, row: () -> state.Row, whole: b
 				py = 6,
 				gap = 8,
 				items = "center",
-				rounded = "$radius.md",
 				bg = "$surface.overlay",
 				border = 1,
 				border_color = "$focus.ring",
-				shadow = { x = 0, y = 0, blur = 14, spread = 0, color = "$app.glow" },
 				ui.text {
 					if #payload.paths == 1 then base_name(payload.paths[1]) else `{#payload.paths} items`,
 					literal = true,
@@ -797,8 +774,8 @@ local function name_cell(r: () -> state.Row, index: () -> number, grow: boolean?
 			bg = "$surface.sunken",
 			border = 1,
 			border_color = "$accent",
-			rounded = "$radius.sm",
 			caret_color = "$accent",
+			placeholder_color = "$text.tertiary",
 			on_mount = function(el)
 				draft = nil
 				el:focus()
@@ -854,12 +831,6 @@ local function cut_opacity(r: () -> state.Row): () -> number
 	end
 end
 
-local function selected_bg(row: () -> state.Row): () -> string
-	return function()
-		return if state.is_selected(row().id) then "$selection.item" else "#00000000"
-	end
-end
-
 -- Item checkboxes (Files & folders setting): a click on the box adds the
 -- item to the selection or takes it out, as Ctrl+click does.
 local function checkboxes_on(): boolean
@@ -879,7 +850,6 @@ local function check_box(checked: () -> boolean, on_toggle: () -> (), label: str
 		shrink = 0,
 		items = "center",
 		justify = "center",
-		rounded = 4,
 		border = 1,
 		border_color = function()
 			return if checked() then "$accent" else "$border.strong"
@@ -892,14 +862,7 @@ local function check_box(checked: () -> boolean, on_toggle: () -> (), label: str
 		on_click = function()
 			on_toggle()
 		end,
-		ui.text {
-			function()
-				return if checked() then "✓" else ""
-			end,
-			text_size = 11,
-			weight = 700,
-			color = "$accent.text",
-		},
+		ui.show(checked, ui.div { w = 8, h = 8, bg = "$accent.text" }),
 	}
 end
 
@@ -979,7 +942,6 @@ local function header_cell(label: string | () -> string, key: string, sized: boo
 		min_w = 0,
 		h = 28,
 		px = 6,
-		rounded = 4,
 		bg = "#00000000",
 		hover = { bg = "$hover" },
 		justify = if align == "end" then "end" else "start",
@@ -1049,7 +1011,7 @@ local function details_header(): Node
 	}
 end
 
--- Ten LEDs: a folder's part of everything in the folder on screen.
+-- Ten blocks: a folder's part of everything in the folder on screen.
 local function share_leds(share: () -> number): Node
 	local cells = {}
 	for k = 1, 10 do
@@ -1057,8 +1019,7 @@ local function share_leds(share: () -> number): Node
 			cells,
 			ui.div {
 				w = 5,
-				h = 9,
-				rounded = 1.5,
+				h = 10,
 				bg = function()
 					local v = share()
 					-- To the nearest tenth: a folder under 5% lights none.
@@ -1096,7 +1057,7 @@ end
 -- Each row's height: taller where a group starts.
 local function row_heights(): { number }
 	local n = state.rows:len()
-	local out = table.create(n, DETAILS_ROW)
+	local out = table.create(n, details_h())
 	local g = state.groups:get()
 	if g ~= nil and n <= GROUP_MAX then
 		if g.folders > 0 and n >= 1 then
@@ -1168,7 +1129,7 @@ local function details_row(_item: state.Row, index: State<number>, row: State<st
 	local function group(): string?
 		return group_at(index:get())
 	end
-	local line = ui.row(with({
+	local line = ui.row(dither.hover(with({
 		role = "option",
 		label = field("name"),
 		selected = function()
@@ -1176,13 +1137,10 @@ local function details_row(_item: state.Row, index: State<number>, row: State<st
 		end,
 		relative = true,
 		w_full = true,
-		h = DETAILS_ROW,
+		h = details_h,
 		px = 12,
 		gap = 12,
 		items = "center",
-		rounded = "$radius.sm",
-		bg = selected_bg(r),
-		hover = { bg = "$hover" },
 		common.pip(function()
 			return state.is_selected(r().id)
 		end),
@@ -1191,8 +1149,7 @@ local function details_row(_item: state.Row, index: State<number>, row: State<st
 			min_w = 0,
 			gap = 8,
 			items = "center",
-			-- Cut items fade (on the content: the row's own opacity belongs
-			-- to its entrance animation).
+			-- Cut items fade (on the content, not on the row's selection).
 			opacity = cut_opacity(r),
 			-- The icon and name: a press here is on the item (drag it,
 			-- click it); elsewhere on the row it starts a drag-select.
@@ -1207,7 +1164,7 @@ local function details_row(_item: state.Row, index: State<number>, row: State<st
 				end, r),
 				common.file_icon(field("icon"), function()
 					return r().dir
-				end, 18),
+				end, 16),
 				name_cell(r, function()
 					return index:peek()
 				end),
@@ -1222,7 +1179,6 @@ local function details_row(_item: state.Row, index: State<number>, row: State<st
 					literal = true,
 					shrink = 0,
 					px = 5,
-					rounded = 4,
 					bg = "$surface.raised",
 					border = 1,
 					border_color = "$border.subtle",
@@ -1248,9 +1204,7 @@ local function details_row(_item: state.Row, index: State<number>, row: State<st
 					w = 5,
 					h = 5,
 					shrink = 0,
-					rounded = "$radius.full",
 					bg = "$accent",
-					shadow = { x = 0, y = 0, blur = 6, spread = 0, color = "$app.glow" },
 				}
 			),
 			ui.text {
@@ -1301,7 +1255,7 @@ local function details_row(_item: state.Row, index: State<number>, row: State<st
 					return r().size
 				end,
 				literal = true,
-				-- A fixed width keeps the LEDs in one column.
+				-- A fixed width keeps the blocks in one column.
 				w = 56,
 				shrink = 0,
 				align = "end",
@@ -1314,12 +1268,9 @@ local function details_row(_item: state.Row, index: State<number>, row: State<st
 		return index:peek()
 	end, function()
 		return row:peek()
-	end, false)))
+	end, false))))
 	return ui.column {
 		w_full = true,
-		on_mount = entrance(function()
-			return index:peek()
-		end),
 		ui.show(function()
 			return group() ~= nil
 		end, group_header(group)),
@@ -1333,7 +1284,7 @@ local function list_row(_item: state.Row, index: State<number>, row: State<state
 	local function r(): state.Row
 		return row:get()
 	end
-	return ui.row(with({
+	return ui.row(dither.hover(with({
 		role = "option",
 		label = function()
 			return r().name
@@ -1343,16 +1294,10 @@ local function list_row(_item: state.Row, index: State<number>, row: State<state
 		end,
 		relative = true,
 		w_full = true,
-		h = LIST_ROW,
+		h = list_h,
 		px = 12,
 		gap = 8,
 		items = "center",
-		rounded = "$radius.sm",
-		bg = selected_bg(r),
-		hover = { bg = "$hover" },
-		on_mount = entrance(function()
-			return index:peek()
-		end),
 		common.pip(function()
 			return state.is_selected(r().id)
 		end),
@@ -1390,7 +1335,7 @@ local function list_row(_item: state.Row, index: State<number>, row: State<state
 		return index:peek()
 	end, function()
 		return row:peek()
-	end, true)))
+	end, true))))
 end
 
 -- Grid ---------------------------------------------------------------------
@@ -1429,7 +1374,7 @@ local function grid_cell(i: number): Node
 	end
 	local icon = state.setting("icon_size") or 64
 	local tw, th = tile_size()
-	return ui.column(with({
+	return ui.column(dither.hover(with({
 		role = "option",
 		label = function()
 			local x = r()
@@ -1444,27 +1389,16 @@ local function grid_cell(i: number): Node
 		p = 6,
 		gap = 6,
 		items = "center",
-		rounded = "$radius.lg",
 		border = 1,
 		border_color = function()
 			local x = r()
 			return if x and state.is_selected(x.id) then "$focus.ring" else "#00000000"
 		end,
-		shadow = function()
-			local x = r()
-			return if x and state.is_selected(x.id)
-				then { x = 0, y = 0, blur = 16, spread = 0, color = "$app.glow" }
-				else false
-		end,
-		bg = function()
-			local x = r()
-			return if x and state.is_selected(x.id) then "$selection.item" else "#00000000"
-		end,
-		hover = { bg = "$hover" },
 		relative = true,
-		on_mount = entrance(function()
-			return i
-		end),
+		dither.selected(function()
+			local x = r()
+			return x ~= nil and state.is_selected(x.id)
+		end, false),
 		ui.div {
 			absolute = true,
 			top = 6,
@@ -1509,7 +1443,7 @@ local function grid_cell(i: number): Node
 		return i
 	end, function()
 		return r() :: state.Row
-	end, true)))
+	end, true))))
 end
 
 local function grid_row(r: number): Node
@@ -1554,7 +1488,7 @@ end
 local function page_rows(): number
 	local el = state.list_ref:peek()
 	local h = if el then el.height else 600
-	local row_h = if state.view() == "grid" then select(2, tile_size()) + 4 else DETAILS_ROW
+	local row_h = if state.view() == "grid" then select(2, tile_size()) + 4 else details_h()
 	return math.max(1, math.floor(h / row_h))
 end
 
@@ -1632,7 +1566,7 @@ local function list_of(kind: string): Node
 		data = state.rows,
 		key = keyed,
 		row = if kind == "list" then list_row else details_row,
-		height = if kind == "list" then LIST_ROW else DETAILS_ROW,
+		height = if kind == "list" then list_h() else details_h(),
 		-- Details: taller rows where the folders and the files start.
 		heights = if kind == "list" then nil else row_heights,
 		scrollbar = true,
@@ -1765,11 +1699,28 @@ return function(): Node
 		ui.show(function()
 			return state.view() == "details"
 		end, details_header()),
-		ui.switch(state.view, {
-			details = list_of("details"),
-			list = list_of("list"),
-			grid = list_of("grid"),
-		}),
+		ui.column {
+			relative = true,
+			grow = 1,
+			w_full = true,
+			min_h = 0,
+			-- A list's row height is fixed for its life: one for each density.
+			ui.switch(function()
+				local view = state.view()
+				return if view ~= "grid" and compact() then view .. "_compact" else view
+			end, {
+				details = list_of("details"),
+				details_compact = list_of("details"),
+				list = list_of("list"),
+				list_compact = list_of("list"),
+				grid = list_of("grid"),
+			}),
+			-- A folder, or a layout, materializes as it opens.
+			dither.reveal(function()
+				local n = state.nav:get()
+				return `{if n then n.path else ""}|{state.view()}`
+			end),
+		},
 		empty_or_error(),
 		marquee_box(),
 	}

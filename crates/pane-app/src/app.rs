@@ -404,7 +404,7 @@ struct RowText {
     date: String,
     /// The full date and time, for the date's tooltip.
     date_full: String,
-    /// Changed in the last hour (the date gets an amber dot).
+    /// Changed in the last hour (the date gets a mark).
     recent: bool,
     /// The extension, shown as a tag when names hide it ("" for none).
     ext: String,
@@ -1486,7 +1486,18 @@ pub fn reset_settings(app: &AppRef, keys: &[&str]) {
     settings_changed(app, keys);
 }
 
+/// Gives Pane's windows square corners and a title bar in the theme's colour.
+pub fn dress_windows(app: &AppRef) {
+    pane_shell::dress_windows(match app.borrow().settings.theme.as_str() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        // Following Windows: so does the title bar.
+        _ => None,
+    });
+}
+
 fn settings_changed(app: &AppRef, keys: &[&str]) {
+    dress_windows(app);
     {
         let a = app.borrow();
         a.out.settings.set(json_to_value(&a.settings.to_json()));

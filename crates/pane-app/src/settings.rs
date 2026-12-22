@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// Bump when a field changes meaning; `migrate` upgrades older files.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// What a dragged column or preview pane may be, in points (ui/ clamps the
 /// same while dragging).
@@ -35,14 +35,6 @@ pub struct Settings {
     // Appearance
     /// "system", "light" or "dark".
     pub theme: String,
-    /// "system" or "#rrggbb" (Pane's amber by default).
-    pub accent: String,
-    /// Glow intensity of meters, focus rings and selection, 0..100.
-    pub glow: u32,
-    /// "soft" (rounded) or "sharp" corners.
-    pub corners: String,
-    /// "mica", "mica_alt", "acrylic" or "solid".
-    pub backdrop: String,
     /// "comfortable" or "compact".
     pub density: String,
     pub text_size: f64,
@@ -81,6 +73,8 @@ pub struct Settings {
     // Thumbnails & preview
     pub thumbnails: bool,
     pub thumbnails_network: bool,
+    /// Thumbnails and previews dithered black and white, not in colour.
+    pub dither_pictures: bool,
     pub preview_pane: bool,
     pub preview_max_kb: u32,
     /// The preview pane's width in points, dragged at its edge.
@@ -115,11 +109,7 @@ impl Default for Settings {
             open_folders_in_new_tab: false,
             single_click_open: false,
             language: "system".into(),
-            theme: "system".into(),
-            accent: "#FFB020".into(),
-            glow: 70,
-            corners: "soft".into(),
-            backdrop: "mica".into(),
+            theme: "dark".into(),
             density: "comfortable".into(),
             text_size: 14.0,
             default_view: "details".into(),
@@ -145,6 +135,7 @@ impl Default for Settings {
             pinned: Vec::new(),
             thumbnails: true,
             thumbnails_network: false,
+            dither_pictures: true,
             preview_pane: false,
             preview_max_kb: 1024,
             preview_width: 320,
@@ -270,16 +261,10 @@ impl Settings {
                 *value = default.to_string();
             }
         }
-        one_of(&mut self.theme, &["system", "light", "dark"], "system");
-        one_of(&mut self.backdrop, &["mica", "mica_alt", "acrylic", "solid"], "mica");
+        one_of(&mut self.theme, &["system", "light", "dark"], "dark");
         one_of(&mut self.density, &["comfortable", "compact"], "comfortable");
         one_of(&mut self.default_view, &["details", "list", "grid"], "details");
         one_of(&mut self.animations, &["system", "on", "off"], "system");
-        one_of(&mut self.corners, &["soft", "sharp"], "soft");
-        self.glow = self.glow.min(100);
-        if self.accent != "system" && !is_hex_color(&self.accent) {
-            self.accent = Settings::default().accent;
-        }
         self.text_size = self.text_size.clamp(11.0, 20.0);
         self.icon_size = self.icon_size.clamp(32, 128);
         self.preview_max_kb = self.preview_max_kb.clamp(16, 64 * 1024);
@@ -293,22 +278,24 @@ impl Settings {
     }
 }
 
-fn is_hex_color(s: &str) -> bool {
-    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
-}
-
 /// Upgrades an older file's JSON to the current shape.
 fn migrate(mut v: serde_json::Value) -> serde_json::Value {
     let version = v.get("version").and_then(|x| x.as_u64()).unwrap_or(1);
-    if version < 2 {
-        // 2: Pane's own look. The old defaults (system accent, start in the
-        // user folder) become amber and the Storage Overview.
-        if let Some(map) = v.as_object_mut() {
-            if map.get("accent").and_then(|a| a.as_str()) == Some("system") {
-                map.insert("accent".into(), serde_json::json!("#FFB020"));
+    if let Some(map) = v.as_object_mut() {
+        // 2: the old default, starting in the user folder, becomes the
+        // Storage Overview.
+        if version < 2 && map.get("start_folder").and_then(|a| a.as_str()) == Some("home") {
+            map.insert("start_folder".into(), serde_json::json!("overview"));
+        }
+        // 3: Pane is black and white. The old default theme, following
+        // Windows, becomes black; the accent, glow, corners and backdrop
+        // are gone.
+        if version < 3 {
+            if map.get("theme").and_then(|a| a.as_str()) == Some("system") {
+                map.insert("theme".into(), serde_json::json!("dark"));
             }
-            if map.get("start_folder").and_then(|a| a.as_str()) == Some("home") {
-                map.insert("start_folder".into(), serde_json::json!("overview"));
+            for gone in ["accent", "glow", "corners", "backdrop"] {
+                map.remove(gone);
             }
         }
     }
@@ -346,7 +333,7 @@ mod tests {
         std::fs::write(&path, r#"{ "version": 2, "show_hidden": true }"#).unwrap();
         let (s, _) = Settings::load(&path);
         assert!(s.show_hidden);
-        assert_eq!(s.theme, "system");
+        assert_eq!(s.theme, "dark");
     }
 
     #[test]
@@ -366,9 +353,25 @@ mod tests {
         std::fs::write(&path, r#"{ "version": 1, "accent": "system", "start_folder": "home", "show_hidden": true }"#).unwrap();
         let (s, _) = Settings::load(&path);
         assert_eq!(s.version, VERSION);
-        assert_eq!(s.accent, "#FFB020");
         assert_eq!(s.start_folder, "overview");
         assert!(s.show_hidden, "other choices are kept");
+    }
+
+    #[test]
+    fn version_2_turns_black_and_white() {
+        let path = temp("v2");
+        let old = r##"{ "version": 2, "theme": "system", "accent": "#FF5D8F", "glow": 70, "corners": "soft", "backdrop": "mica", "show_hidden": true }"##;
+        std::fs::write(&path, old).unwrap();
+        let (s, note) = Settings::load(&path);
+        assert_eq!(note, LoadNote::Loaded);
+        assert_eq!(s.theme, "dark");
+        assert!(s.show_hidden, "other choices are kept");
+        // Someone who had picked light keeps it.
+        std::fs::write(&path, r#"{ "version": 2, "theme": "light" }"#).unwrap();
+        assert_eq!(Settings::load(&path).0.theme, "light");
+        // From here on, following Windows is a choice, and stays.
+        std::fs::write(&path, r#"{ "version": 3, "theme": "system" }"#).unwrap();
+        assert_eq!(Settings::load(&path).0.theme, "system");
     }
 
     #[test]
@@ -380,17 +383,9 @@ mod tests {
         assert!(s.set_field("nope", serde_json::json!(1)).is_err());
         assert!(s.set_field("version", serde_json::json!(9)).is_err());
         s.set_field("theme", serde_json::json!("purple")).unwrap();
-        assert_eq!(s.theme, "system");
+        assert_eq!(s.theme, "dark");
         s.set_field("text_size", serde_json::json!(99)).unwrap();
         assert_eq!(s.text_size, 20.0);
-        s.set_field("accent", serde_json::json!("#12ab34")).unwrap();
-        assert_eq!(s.accent, "#12ab34");
-        s.set_field("accent", serde_json::json!("orange")).unwrap();
-        assert_eq!(s.accent, "#FFB020", "bad colours fall back to Pane's amber");
-        s.set_field("glow", serde_json::json!(250)).unwrap();
-        assert_eq!(s.glow, 100);
-        s.set_field("corners", serde_json::json!("wobbly")).unwrap();
-        assert_eq!(s.corners, "soft");
     }
 
     #[test]

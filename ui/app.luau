@@ -18,9 +18,13 @@ local OpsPanel = require("./components/ops_panel")
 local update_modal = require("./components/update_modal")
 local about = require("./components/about")
 local meter = require("./components/meter")
+local icons = require("./components/icons")
+local toast = require("./components/toast")
 
--- Pane Amber, dark or light as Settings say (theme.luau).
+-- Black or white as Settings say (theme.luau), and icons that move only if
+-- motion is on.
 theme.follow(state.setting)
+icons.motion = theme.motion(state.setting)
 
 -- Messages from Rust (an error, a recovered settings file) as toasts.
 local last_toast = 0
@@ -28,7 +32,7 @@ ui.effect(function()
 	local t = state.toast:get()
 	if t and t.at ~= last_toast then
 		last_toast = t.at
-		ui.toast { title = t.message, duration = 5 }
+		toast.show(t.message)
 	end
 end)
 
@@ -125,7 +129,6 @@ local function space_cell(): Node
 		gap = 8,
 		items = "center",
 		shrink = 0,
-		rounded = "$radius.sm",
 		bg = "#00000000",
 		color = "$text.tertiary",
 		hover = { bg = "$hover", color = "$text.secondary" },
@@ -143,14 +146,11 @@ local function space_cell(): Node
 				local x = d()
 				return meter.drive_data(state.storage:get(), if x then string.sub(x.path, 1, 2) else "", if x then x.used or 0 else 0)
 			end,
-			glow = function()
-				return (state.setting("glow") or 70) / 100 * 0.6
-			end,
 			motion = theme.motion(state.setting),
-			dot = 3,
-			gap = 1.5,
+			dot = 4,
+			gap = 1,
 			w = 64,
-			h = 8,
+			h = 9,
 			shrink = 0,
 			label = "Drive space",
 		},
@@ -216,9 +216,7 @@ end
 return ui.column {
 	w_full = true,
 	h_full = true,
-	-- The accent, glow and corners from Settings, over the whole window.
-	theme = theme.scope(state.setting),
-	bg = "$app.chrome",
+	bg = "$surface.base",
 	on_key = on_key,
 	-- Drag-select keeps following the pointer outside the folder view.
 	on_pointer_move = function(e)
@@ -268,10 +266,8 @@ return ui.column {
 					w_full = true,
 					min_h = 0,
 					bg = "$surface.base",
-					rounded_tl = "$radius.lg",
 					border_sides = { 1, 0, 0, 1 },
 					border_color = "$border.subtle",
-					inset_shadow = { x = 0, y = 1, color = "$app.highlight" },
 					overflow = "hidden",
 					relative = true,
 					ui.show(is_overview, ui.column {
@@ -304,4 +300,5 @@ return ui.column {
 	confirm.dialog(),
 	update_modal.dialog(),
 	about.dialog(),
+	toast.host(),
 }

@@ -1,10 +1,11 @@
--- The tab strip, in the title bar: Pane's mark, the tabs (the active one a
--- raised card with a glowing amber underline), a new-tab button, and the
--- rest of the strip as a window drag region.
+-- The tab strip, in the title bar: Pane's mark, the tabs (the active one
+-- inverted), a new-tab button, and the rest of the strip as a window drag
+-- region.
 
 local state = require("../state")
 local common = require("./common")
 local icons = require("./icons")
+local dither = require("./dither")
 
 -- Where the tab with `id` is in the strip now (1-based), or nil. A row is
 -- kept while its tab stays open, so the index it was built with goes stale
@@ -35,8 +36,8 @@ local function tab_view(tab: state.Tab): Node
 			end
 		end
 	end
-	local overview = tab.path == "::overview"
-	return ui.row {
+	local glyph, alive = icons.live(icons.for_place(tab.path), 16)
+	return ui.row(dither.hover({
 		role = "tab",
 		label = tab.title,
 		selected = function()
@@ -45,22 +46,19 @@ local function tab_view(tab: state.Tab): Node
 		relative = true,
 		h = 34,
 		mt = 6,
-		pl = 10,
+		pl = 9,
 		pr = 4,
 		gap = 8,
 		items = "center",
 		w = 210,
 		min_w = 96,
 		shrink = 1,
-		rounded_tl = "$radius.md",
-		rounded_tr = "$radius.md",
 		bg = function()
-			return if active:get() then "$surface.base" else "#00000000"
+			return if active:get() then "$accent" else "#00000000"
 		end,
 		color = function()
-			return if active:get() then "$text.primary" else "$text.secondary"
+			return if active:get() then "$accent.text" else "$text.secondary"
 		end,
-		hover = { bg = "$hover" },
 		on_click = on_tab("switch_tab"),
 		-- Its own menu, as a browser's tabs have.
 		context_menu = function()
@@ -122,14 +120,9 @@ local function tab_view(tab: state.Tab): Node
 				on_tab("close_tab")()
 			end
 		end,
-		ui.div {
-			color = function()
-				return if active:get() then "$accent" else "$text.tertiary"
-			end,
-			icons.icon(if overview then "overview" else "folder", 15),
-		},
+		glyph,
 		ui.text { tab.title, literal = true, truncate = true, grow = 1, min_w = 0 },
-		ui.show(tab.loading, ui.div { w = 6, h = 6, rounded = "$radius.full", bg = "$accent", opacity = 0.8 }),
+		ui.show(tab.loading, ui.div { w = 6, h = 6, bg = "currentColor" }),
 		ui.button {
 			label = "Close tab",
 			tooltip = "Close tab (Ctrl+W)",
@@ -137,35 +130,23 @@ local function tab_view(tab: state.Tab): Node
 			w = 22,
 			h = 22,
 			p = 0,
-			rounded = "$radius.sm",
 			bg = "#00000000",
-			color = "$text.tertiary",
-			hover = { bg = "$hover", color = "$text.primary" },
+			color = "currentColor",
+			opacity = 0.6,
+			hover = { opacity = 1 },
 			items = "center",
 			justify = "center",
 			shrink = 0,
 			icons.icon("close", 12),
 		},
-		-- The active tab's underline: a short amber LED bar.
-		ui.div {
-			absolute = true,
-			left = 12,
-			right = 12,
-			bottom = 0,
-			h = 2,
-			rounded = "$radius.full",
-			bg = "$accent",
-			shadow = { x = 0, y = 0, blur = 10, spread = 0, color = "$app.glow" },
-			opacity = ui.tween(active, { duration = 180 }),
-		},
-	}
+	}, alive))
 end
 
 -- Pane's mark: the app icon's stack of drives on its black tile. Flat greys
 -- stand in for the icon's dither, as in the smallest sizes of pane.ico
--- (scripts/make_icon.py). It keeps its own colours whatever the accent is.
+-- (scripts/make_icon.py). Black in the light theme too, as the icon is.
 local MARK = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
-	.. "<path fill='#F5F5F2' d='M12 3L20 7L12 11L4 7Z"
+	.. "<path fill='#FFFFFF' d='M12 3L20 7L12 11L4 7Z"
 	.. "M4 11L5 10.5L12 14L19 10.5L20 11L12 15ZM4 15L5 14.5L12 18L19 14.5L20 15L12 19Z'/>"
 	.. "<path fill='#A6A6A4' d='M4 7L12 11V13.2L4 9.2ZM4 11L12 15V17.2L4 13.2ZM4 15L12 19V21.2L4 17.2Z'/>"
 	.. "<path fill='#605F5F' d='M20 7L12 11V13.2L20 9.2ZM20 11L12 15V17.2L20 13.2ZM20 15L12 19V21.2L20 17.2Z'/>"
@@ -182,8 +163,7 @@ local function mark(): Node
 		ui.div {
 			w = 22,
 			h = 22,
-			rounded = "$radius.md",
-			bg = "#0C0C0D",
+			bg = "#000000",
 			items = "center",
 			justify = "center",
 			ui.svg { code = MARK, w = 22, h = 22, aria_hidden = true },

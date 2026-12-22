@@ -1,18 +1,20 @@
 //! Windows the UI declares (`ui.window { id, open, ... }`): the Settings
 //! window. Each opens while its `open` state is true and sets it false when
 //! the person closes it. They share the app's state with the main window.
-//! (zgx-run's `follow_windows`, with Pane's backdrop and nothing for devtools.)
+//! (zgx-run's `follow_windows`, with Pane's look and nothing for devtools.)
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
-use zgx_desktop::{Glass, GlassMaterial, WindowContext, WindowHandle, WindowOptions};
+use zgx_desktop::{WindowContext, WindowHandle, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
 /// Opens and closes `host`'s windows as their states say. Keep the returned
 /// effect alive for as long as the app runs.
-pub fn follow(host: &ScriptHost, cx: &WindowContext) -> zgx::reactive::Effect {
+/// `dress` gives the windows Pane's look, as each comes to the front.
+pub fn follow(host: &ScriptHost, cx: &WindowContext, dress: impl Fn() + Clone + 'static) -> zgx::reactive::Effect {
     let factory = cx.windows.clone();
     let runtime = cx.ui.runtime.clone();
     let open: Rc<RefCell<HashMap<String, WindowHandle>>> = Rc::default();
@@ -38,12 +40,28 @@ pub fn follow(host: &ScriptHost, cx: &WindowContext) -> zgx::reactive::Effect {
                     width: window.width,
                     height: window.height,
                     frame_autosave: window.frame_autosave.clone(),
-                    glass: Some(Glass::new(GlassMaterial::WindowBackground)),
                     ..Default::default()
                 };
                 let (view_host, state, id) = (host.clone(), window.open.clone(), window.id.clone());
+                let dress = dress.clone();
                 let handle = factory.open(options, move |wcx| {
+                    // This runs before the window is made: dress it once it is,
+                    // and each time it comes to the front.
+                    let first = dress.clone();
+                    wcx.tasks.spawn(async move {
+                        for ms in [0, 60, 400] {
+                            zgx::timer::sleep(Duration::from_millis(ms)).await;
+                            first();
+                        }
+                    });
+                    let active = wcx.ui.observe_window_active();
+                    let dressed = wcx.ui.runtime.effect(move || {
+                        if active.get() {
+                            dress();
+                        }
+                    });
                     wcx.on_closed(move || {
+                        drop(dressed);
                         if state.with_untracked(Value::truthy) {
                             state.set(Value::Bool(false));
                         }

@@ -1,5 +1,6 @@
 //! File icons: extracted on a background COM thread, published to the UI as
-//! host images ("host:<name>"). Each name is extracted once per run.
+//! host images ("host:<name>"), in greys: the UI dithers them. Each name is
+//! extracted once per run.
 //!
 //! Names are "<size>/<key>": size "s" (32 px, lists) or "l" (96 px, grid);
 //! the key says what the icon depends on: "d" (a folder), "e:<ext>" (any file
@@ -118,10 +119,31 @@ impl Icons {
 
 async fn publish(host: ScriptHost, mut done: UnboundedReceiver<Done>) {
     while let Some(Done { name, icon }) = done.next().await {
-        let Some(icon) = icon else { continue };
+        let Some(mut icon) = icon else { continue };
+        to_greys(&mut icon.rgba);
         if let Ok(image) = zgx::image::ImageData::new(icon.width, icon.height, icon.rgba) {
             host.image(&name, Some(Arc::new(image)));
         }
+    }
+}
+
+/// Makes an icon grey, stretched from nearly black to white: a dark icon
+/// would otherwise dither to nothing on Pane's black.
+fn to_greys(rgba: &mut [u8]) {
+    let light = |p: &[u8]| (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000;
+    let (mut lo, mut hi) = (255, 0);
+    for p in rgba.chunks_exact(4).filter(|p| p[3] > 127) {
+        lo = lo.min(light(p));
+        hi = hi.max(light(p));
+    }
+    const FLOOR: u32 = 40;
+    for p in rgba.chunks_exact_mut(4) {
+        // One flat tone has nothing to stretch: it's drawn light.
+        let v = match hi.checked_sub(lo) {
+            Some(range) if range > 8 => FLOOR + (light(p).clamp(lo, hi) - lo) * (255 - FLOOR) / range,
+            _ => 230,
+        };
+        p[..3].fill(v as u8);
     }
 }
 
@@ -131,6 +153,19 @@ mod tests {
 
     fn entry(name: &str, is_dir: bool) -> Entry {
         Entry { name: name.into(), is_dir, size: 0, modified: 0, hidden: false, system: false }
+    }
+
+    #[test]
+    fn greys_run_from_nearly_black_to_white() {
+        // Two dark colours and a transparent pixel, which doesn't count.
+        let mut icon = [10, 0, 0, 255, 0, 60, 0, 255, 255, 255, 255, 0];
+        to_greys(&mut icon);
+        assert_eq!(&icon[..4], &[40, 40, 40, 255]);
+        assert_eq!(&icon[4..8], &[255, 255, 255, 255]);
+        assert_eq!(icon[11], 0, "alpha is left alone");
+        let mut flat = [20, 20, 20, 255, 22, 22, 22, 255];
+        to_greys(&mut flat);
+        assert_eq!(flat[0], 230, "one flat tone is drawn light");
     }
 
     #[test]

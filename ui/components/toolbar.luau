@@ -1,4 +1,4 @@
--- The toolbar. A floating capsule for getting about, across the window:
+-- The toolbar. A framed bar for getting about, across the window:
 -- back / forward / up / refresh, the path pill (mono breadcrumbs, or a field
 -- while editing), search and More. Under it, over the folder view only, a
 -- command row: the folder's title and item count (or, with a selection, a
@@ -8,6 +8,7 @@
 local state = require("../state")
 local common = require("./common")
 local icons = require("./icons")
+local dither = require("./dither")
 local customize = require("./customize")
 local commands = require("./commands")
 local about = require("./about")
@@ -46,7 +47,6 @@ local function hidden_crumbs_menu(hidden: any): Node
 				on_click = ui.toggle(open),
 				px = 6,
 				py = 3,
-				rounded = "$radius.sm",
 				bg = "#00000000",
 				color = "$text.secondary",
 				hover = { bg = "$hover", color = "$text.primary" },
@@ -132,7 +132,6 @@ local function crumbs_view(): Node
 						end,
 						px = 6,
 						py = 3,
-						rounded = "$radius.sm",
 						bg = "#00000000",
 						color = function()
 							return if last() then "$text.primary" else "$text.secondary"
@@ -160,6 +159,7 @@ local function address_input(): Node
 		font = "$font.mono",
 		text_size = 12.5,
 		caret_color = "$accent",
+		placeholder_color = "$text.tertiary",
 		-- The path pill around it draws the border and the focus.
 		border = 0,
 		focus = { border = 0 },
@@ -211,7 +211,6 @@ local function search_box(): Node
 		pr = 4,
 		gap = 6,
 		items = "center",
-		rounded = "$radius.md",
 		bg = "$surface.sunken",
 		border = 1,
 		border_color = function()
@@ -219,7 +218,7 @@ local function search_box(): Node
 			return if focused:get() or (n and n.search) then "$accent" else "$border.subtle"
 		end,
 		color = "$text.tertiary",
-		icons.icon("search", 14),
+		icons.icon("search", 16),
 		ui.input {
 			ref = state.search_ref,
 			value = function()
@@ -236,7 +235,7 @@ local function search_box(): Node
 					return "Filter the Recycle Bin"
 				end
 				if n and n.crumbs and #n.crumbs > 0 and not n.search then
-					return `Filter {n.crumbs[#n.crumbs].label} · Enter: subfolders`
+					return `Filter · Enter: subfolders too`
 				end
 				return "Search"
 			end,
@@ -246,9 +245,10 @@ local function search_box(): Node
 			h = 30,
 			px = 2,
 			bg = "#00000000",
-			text_size = 13,
+			text_size = 12.5,
 			caret_color = "$accent",
-			-- The box around it draws the border, amber while focused.
+			placeholder_color = "$text.tertiary",
+			-- The box around it draws the border, white while focused.
 			border = 0,
 			focus = { border = 0 },
 			on_focus = function()
@@ -276,7 +276,6 @@ local function search_box(): Node
 			w = 24,
 			h = 24,
 			p = 0,
-			rounded = "$radius.sm",
 			bg = "#00000000",
 			color = "$text.tertiary",
 			hover = { bg = "$hover", color = "$text.primary" },
@@ -296,16 +295,10 @@ local function path_pill(): Node
 		pr = 4,
 		gap = 6,
 		items = "center",
-		rounded = "$radius.md",
 		bg = "$surface.sunken",
 		border = 1,
 		border_color = function()
 			return if state.editing_address:get() then "$accent" else "$border.subtle"
-		end,
-		shadow = function()
-			return if state.editing_address:get()
-				then { x = 0, y = 0, blur = 12, spread = 0, color = "$app.glow" }
-				else false
 		end,
 		ui.div {
 			color = "$accent",
@@ -317,10 +310,10 @@ local function path_pill(): Node
 					elseif n and n.recycle then "trash"
 					else "folder"
 			end, {
-				trash = icons.icon("trash", 15),
-				overview = icons.icon("overview", 15),
-				computer = icons.icon("computer", 15),
-				folder = icons.icon("folder", 15),
+				trash = icons.icon("trash", 16),
+				overview = icons.icon("overview", 16),
+				computer = icons.icon("computer", 16),
+				folder = icons.icon("folder", 16),
 			}),
 		},
 		ui.switch(function()
@@ -377,18 +370,17 @@ local function view_menu(): Node
 			gap = 6,
 			items = "center",
 			shrink = 0,
-			rounded = "$radius.md",
 			bg = "#00000000",
 			color = "$text.secondary",
 			hover = { bg = "$hover", color = "$text.primary" },
-			active = { bg = "$pressed" },
+			active = { bg = "$accent", color = "$accent.text" },
 			-- The layout on screen, at a glance.
 			ui.switch(function()
 				return state.view()
 			end, {
-				details = icons.icon("details", 15),
-				list = icons.icon("list", 15),
-				grid = icons.icon("grid", 15),
+				details = icons.icon("details", 16),
+				list = icons.icon("list", 16),
+				grid = icons.icon("grid", 16),
 			}),
 			ui.text { "View", text_size = 12.5 },
 		},
@@ -406,7 +398,7 @@ local function view_menu(): Node
 end
 
 -- A button with an icon and a word: the command row's buttons. `primary`
--- is the amber one; `danger` tints the icon.
+-- is the inverted one.
 local function text_button(props: {
 	label: string | () -> string,
 	name: string?,
@@ -414,10 +406,10 @@ local function text_button(props: {
 	on_click: () -> (),
 	tooltip: (() -> string)?,
 	primary: boolean?,
-	danger: boolean?,
 }): Node
 	local primary = props.primary == true
-	return ui.button {
+	local glyph, alive = icons.live(props.icon, 16)
+	local look: { [any]: any } = {
 		label = props.name or props.label,
 		-- A node, so a rebound key shows without a reload.
 		tooltip = if props.tooltip then ui.text { props.tooltip } else nil,
@@ -429,17 +421,18 @@ local function text_button(props: {
 		gap = 7,
 		items = "center",
 		shrink = 0,
-		rounded = "$radius.md",
 		bg = if primary then "$accent" else "#00000000",
 		color = if primary then "$accent.text" else "$text.primary",
-		hover = if primary then { bg = "$accent.hover" } else { bg = "$hover" },
-		active = { bg = if primary then "$accent" else "$pressed" },
-		ui.div {
-			color = if primary then "$accent.text" elseif props.danger then "$danger" else "$text.secondary",
-			icons.icon(props.icon, 15),
-		},
+		hover = if primary then { bg = "$accent.hover" } else nil,
+		active = { bg = "$accent", color = "$accent.text" },
+		glyph,
 		ui.text { props.label, text_size = 13, weight = if primary then 600 else 400 },
 	}
+	if primary then
+		look.on_hover = alive
+		return ui.button(look)
+	end
+	return ui.button(dither.hover(look, alive))
 end
 
 local function hint(id: string): () -> string
@@ -461,7 +454,7 @@ local function selection_words(): string
 	return if size ~= "" then `{noun} · {size}` else noun
 end
 
--- The selection as a chip: its count in amber, what and how big, and an
+-- The selection as a chip: its count, what and how big, and an
 -- × that clears it (as Esc does).
 local function selection_chip(): Node
 	return ui.row {
@@ -471,10 +464,8 @@ local function selection_chip(): Node
 		gap = 5,
 		items = "center",
 		shrink = 0,
-		rounded = "$radius.md",
-		bg = "$selection.item",
-		border = 1,
-		border_color = "$selection",
+		bg = "$accent",
+		color = "$accent.text",
 		ui.text {
 			function()
 				return tostring(state.sel:get().count)
@@ -482,9 +473,8 @@ local function selection_chip(): Node
 			font = "$font.mono",
 			text_size = 12,
 			weight = 600,
-			color = "$accent",
 		},
-		ui.text { selection_words, font = "$font.mono", text_size = 12, color = "$text.primary" },
+		ui.text { selection_words, font = "$font.mono", text_size = 12 },
 		ui.button {
 			label = "Select none",
 			tooltip = "Select none (Esc)",
@@ -494,10 +484,9 @@ local function selection_chip(): Node
 			h = 22,
 			p = 0,
 			ml = 2,
-			rounded = "$radius.sm",
 			bg = "#00000000",
-			color = "$text.secondary",
-			hover = { bg = "$hover", color = "$text.primary" },
+			color = "$accent.text",
+			hover = { opacity = 0.6 },
 			items = "center",
 			justify = "center",
 			icons.icon("close", 12),
@@ -583,7 +572,6 @@ local function selection_commands(): Node
 		text_button {
 			label = "Delete",
 			icon = "trash",
-			danger = true,
 			tooltip = function()
 				return shortcuts.hint("delete") .. ". Hold Shift to delete permanently"
 			end,
@@ -618,12 +606,11 @@ local function new_menu(): Node
 			gap = 6,
 			items = "center",
 			shrink = 0,
-			rounded = "$radius.md",
 			bg = "#00000000",
 			color = "$text.primary",
 			hover = { bg = "$hover" },
-			active = { bg = "$pressed" },
-			ui.div { color = "$text.secondary", icons.icon("plus", 15) },
+			active = { bg = "$accent", color = "$accent.text" },
+			icons.icon("plus", 16),
 			ui.text { "New", text_size = 13 },
 		},
 		item("Folder", "folder_plus", commands.new_folder, function()
@@ -688,7 +675,6 @@ local function recycle_commands(): Node
 			text_button {
 				label = "Delete permanently",
 				icon = "trash",
-				danger = true,
 				tooltip = function()
 					return "Delete for good (Delete)"
 				end,
@@ -711,7 +697,6 @@ local function empty_bin_button(): Node
 	end, text_button {
 		label = "Empty Recycle Bin",
 		icon = "trash",
-		danger = true,
 		tooltip = function()
 			return "Delete everything in it for good"
 		end,
@@ -834,12 +819,11 @@ local function sort_menu(): Node
 			gap = 6,
 			items = "center",
 			shrink = 0,
-			rounded = "$radius.md",
 			bg = "#00000000",
 			color = "$text.secondary",
 			hover = { bg = "$hover", color = "$text.primary" },
-			active = { bg = "$pressed" },
-			icons.icon("sort", 15),
+			active = { bg = "$accent", color = "$accent.text" },
+			icons.icon("sort", 16),
 			ui.text { "Sort", text_size = 12.5 },
 			ui.text {
 				function()
@@ -849,7 +833,6 @@ local function sort_menu(): Node
 				end,
 				text_size = 12.5,
 				weight = 600,
-				color = "$text.primary",
 			},
 		},
 		common.check_item("Name", sort_is("name"), by("name")),
@@ -920,12 +903,9 @@ local function nav_bar(): Node
 			px = 6,
 			gap = 4,
 			items = "center",
-			rounded = "$radius.lg",
 			bg = "$surface.base",
 			border = 1,
-			border_color = "$border.subtle",
-			inset_shadow = { x = 0, y = 1, color = "$app.highlight" },
-			shadow = "$shadow.sm",
+			border_color = "$border",
 			common.icon_button { label = "Back (Alt+Left)", icon = "back", on_click = ui.action("back"), enabled = nav_flag("can_back") },
 			common.icon_button {
 				label = "Forward (Alt+Right)",

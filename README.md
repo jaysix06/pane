@@ -1,6 +1,6 @@
 # Pane
 
-A fast, light file explorer for Windows 11, built with Rust and [zgx](https://github.com/zeronsh/zgx). It opens on a **Storage Overview**: an LED dot-matrix breakdown of what fills your drive, and what you can clear.
+A fast, light file explorer for Windows 11, built with Rust and [zgx](https://github.com/zeronsh/zgx). It opens on a **Storage Overview**: a block-by-block breakdown of what fills your drive, and what you can clear. It is black and white throughout, drawn in pixels and dither.
 
 ## Layout
 
@@ -11,7 +11,7 @@ A fast, light file explorer for Windows 11, built with Rust and [zgx](https://gi
 | `crates/pane-scan` | Storage scanning: category rules, a parallel folder walk (no admin), an NTFS master-file-table reader (instant), the result cache, and the helper-service protocol and client. |
 | `crates/pane-scan-service` | The optional helper service (LocalSystem) that reads the MFT for instant scans, over a pipe only the installing user can open. |
 | `crates/pane-app` | The `pane` binary: tabs and history (`nav.rs`), selection rules (`selection.rs`), settings (`settings.rs`), icons (`icons.rs`), and the state the UI reads (`app.rs`). |
-| `ui/` | The interface, in Luau: `app.luau` (layout, shortcuts), `state.luau` (what Rust publishes), `theme.luau` (Pane Amber themes and the customizer's accent logic), `components/` (tabs, toolbar, sidebar, views, overview, meter, icons, customize). Reloads live while the app runs. |
+| `ui/` | The interface, in Luau: `app.luau` (layout, shortcuts), `state.luau` (what Rust publishes), `theme.luau` (the black and white themes), `components/` (tabs, toolbar, sidebar, views, overview, meter, dither effects, pixel icons, customize). Reloads live while the app runs. |
 
 ## Build and run
 

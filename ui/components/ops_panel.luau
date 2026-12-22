@@ -1,5 +1,5 @@
 -- File operations in the footer. One running copy, move or deletion shows
--- inline: icon, "Copying to D:\Backup", a 24-LED progress bar, percent and
+-- inline: icon, "Copying to D:\Backup", a 24-block progress bar, percent and
 -- time left. Two or more show "2 running". A click opens a popover above
 -- the footer with today's operations as cards, each with pause and cancel.
 -- A finished one stays in the footer a moment (a check, or what went
@@ -13,8 +13,8 @@ local meter = require("./meter")
 
 local M = {}
 
--- 24 LEDs of 3 points, 1.5 apart.
-local BAR_W = 24 * 4.5 - 1.5
+-- 24 blocks of 3 points, 1 apart.
+local BAR_W = 24 * 4 - 1
 
 local running = ui.computed(function(): { any }
 	local out = {}
@@ -64,12 +64,7 @@ local function status_icon(o: () -> any, size: number): Node
 	return ui.div {
 		color = function()
 			local x = o()
-			return if x == nil
-				then "$text.tertiary"
-				elseif x.error then "$danger"
-				elseif x.cancelled then "$text.tertiary"
-				elseif x.finished then "$success"
-				else "$accent"
+			return if x == nil or x.cancelled then "$text.tertiary" else "$text.primary"
 		end,
 		ui.switch(function()
 			local x = o()
@@ -101,12 +96,9 @@ local function bar(progress: () -> number, scanning: () -> boolean, props: { [st
 			return { bytes = { apps = progress() }, total = 1 }
 		end,
 		scanning = scanning,
-		glow = function()
-			return (state.setting("glow") or 70) / 100 * 0.7
-		end,
 		motion = theme.motion(state.setting),
 		dot = 3,
-		gap = 1.5,
+		gap = 1,
 		label = "Progress",
 	}
 	for k, v in props do
@@ -138,15 +130,14 @@ local function small_button(label: string, icon: () -> string, on_click: () -> (
 		h = 24,
 		items = "center",
 		justify = "center",
-		rounded = "$radius.sm",
 		bg = "#00000000",
 		color = "$text.secondary",
 		hover = { bg = "$hover", color = "$text.primary" },
 		active = { bg = "$pressed" },
 		ui.switch(icon, {
-			pause = icons.icon("pause", 14),
-			play = icons.icon("play", 14),
-			close = icons.icon("close", 14),
+			pause = icons.icon("pause", 16),
+			play = icons.icon("play", 16),
+			close = icons.icon("close", 12),
 		}),
 	}
 end
@@ -163,17 +154,16 @@ local function card(op: any, _index: number, row: State<any>): Node
 		w_full = true,
 		p = 10,
 		gap = 7,
-		rounded = "$radius.md",
 		bg = "$surface.base",
 		border = 1,
 		border_color = function()
-			return if o().error then "$danger" else "$border.subtle"
+			return if o().error then "$border.strong" else "$border.subtle"
 		end,
 		ui.row {
 			w_full = true,
 			gap = 9,
 			items = "center",
-			status_icon(o, 15),
+			status_icon(o, 16),
 			ui.column {
 				grow = 1,
 				min_w = 0,
@@ -272,7 +262,6 @@ local function popover_body(): { Node }
 					end,
 					px = 6,
 					py = 2,
-					rounded = "$radius.sm",
 					bg = "#00000000",
 					color = "$text.secondary",
 					hover = { bg = "$hover", color = "$text.primary" },
@@ -299,7 +288,7 @@ function M.cell(name: string): Node
 		gap = 8,
 		items = "center",
 		min_w = 0,
-		status_icon(x, 13),
+		status_icon(x, 16),
 		ui.text {
 			function()
 				local o = x()
@@ -322,7 +311,7 @@ function M.cell(name: string): Node
 		end, function()
 			local o = x()
 			return o ~= nil and not o.finished and not o.paused
-		end, { w = BAR_W, h = 4, shrink = 0 })),
+		end, { w = BAR_W, h = 7, shrink = 0 })),
 		ui.text {
 			function()
 				local o = x()
@@ -349,7 +338,7 @@ function M.cell(name: string): Node
 	local many = ui.row {
 		gap = 8,
 		items = "center",
-		ui.div { color = "$accent", icons.icon("dots", 13) },
+		ui.div { color = "$accent", icons.icon("dots", 16) },
 		ui.text {
 			function()
 				return `{#running:get()} running`
@@ -365,7 +354,8 @@ function M.cell(name: string): Node
 		w = 340,
 		p = 10,
 		gap = 8,
-		rounded = "$radius.lg",
+		border = 1,
+		border_color = "$border.strong",
 		anchor = ui.button {
 			label = "File operations",
 			tooltip = "Show today's file operations",
@@ -375,7 +365,6 @@ function M.cell(name: string): Node
 			min_w = 0,
 			shrink = 1,
 			items = "center",
-			rounded = "$radius.sm",
 			bg = "#00000000",
 			hover = { bg = "$hover" },
 			on_mount = function(el)

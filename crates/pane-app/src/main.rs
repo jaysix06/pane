@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pane_fs::SortKey;
-use zgx_desktop::{Application, Glass, GlassMaterial, Titlebar, WindowOptions};
+use zgx_desktop::{Application, Titlebar, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
 use crate::app::AppRef;
@@ -62,7 +62,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             height: 780.,
             min_size: Some((720., 460.)),
             titlebar: Titlebar::Inset,
-            glass: Some(Glass::new(GlassMaterial::WindowBackground)),
             frame_autosave: Some("main".into()),
             ..Default::default()
         })
@@ -107,12 +106,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             // The Settings window (ui/settings.luau declares it).
-            let follow = windows::follow(&host, cx);
+            let dress = {
+                let a = app.clone();
+                move || app::dress_windows(&a)
+            };
+            let follow = windows::follow(&host, cx, dress.clone());
             // Files copied in another app: "Paste N items" when Pane comes back.
             let clipboard_watch = {
                 let (a, active, runtime) = (app.clone(), cx.ui.observe_window_active(), cx.ui.runtime.clone());
                 cx.ui.runtime.effect(move || {
                     if active.get() {
+                        dress();
                         runtime.untracked(|| app::refresh_clipboard(&a));
                     }
                 })

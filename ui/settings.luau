@@ -5,8 +5,8 @@
 -- (set_setting, crates/pane-app/src/settings.rs).
 
 local state = require("./state")
-local theme = require("./theme")
 local icons = require("./components/icons")
+local dither = require("./components/dither")
 local customize = require("./components/customize")
 local shortcuts = require("./shortcuts")
 
@@ -43,16 +43,12 @@ local function switch(on: () -> boolean, flip: () -> (), label: string): Node
 		h = 22,
 		p = 0,
 		shrink = 0,
-		rounded = "$radius.full",
 		bg = function()
 			return if on() then "$accent" else "$surface.raised"
 		end,
 		border = 1,
 		border_color = function()
 			return if on() then "$accent" else "$border.strong"
-		end,
-		shadow = function()
-			return if on() then { x = 0, y = 0, blur = 10, spread = 0, color = "$app.glow" } else false
 		end,
 		relative = true,
 		ui.div {
@@ -63,7 +59,6 @@ local function switch(on: () -> boolean, flip: () -> (), label: string): Node
 			end,
 			w = 14,
 			h = 14,
-			rounded = "$radius.full",
 			bg = function()
 				return if on() then "$accent.text" else "$text.secondary"
 			end,
@@ -101,7 +96,6 @@ local function button(label: string, on_click: () -> (), props: { [string]: any 
 		px = 12,
 		h = 32,
 		items = "center",
-		rounded = "$radius.md",
 		bg = "$surface.raised",
 		border = 1,
 		border_color = "$border.subtle",
@@ -127,7 +121,6 @@ local function card(row: Row): Node
 			w_full = true,
 			p = 16,
 			gap = 12,
-			rounded = "$radius.md",
 			bg = "$surface.base",
 			border = 1,
 			border_color = "$border.subtle",
@@ -151,7 +144,6 @@ local function card(row: Row): Node
 		py = 12,
 		gap = 16,
 		items = "center",
-		rounded = "$radius.md",
 		bg = "$surface.base",
 		border = 1,
 		border_color = "$border.subtle",
@@ -251,9 +243,8 @@ local function pinned_list(): Node
 				px = 10,
 				gap = 6,
 				items = "center",
-				rounded = "$radius.sm",
 				bg = "$surface.sunken",
-				ui.div { color = "$accent", icons.icon("folder", 14) },
+				icons.icon("folder", 16),
 				ui.text { path, literal = true, grow = 1, min_w = 0, truncate = true, font = "$font.mono", text_size = 12 },
 				button("Up", function()
 					move(path, -1)
@@ -295,7 +286,6 @@ local function shortcut_row(c: shortcuts.Command): Node
 			px = 12,
 			gap = 8,
 			items = "center",
-			rounded = "$radius.sm",
 			bg = function()
 				return if capturing:get() == c.id then "$selection.item" else "$surface.sunken"
 			end,
@@ -430,8 +420,8 @@ local pages: { Page } = {
 		rows = {
 			{
 				label = "Look",
-				hint = "Pane's colour, glow, theme, corners, density, motion and backdrop.",
-				keys = { "accent", "glow", "theme", "corners", "density", "animations", "backdrop" },
+				hint = "Pane's theme, pictures, density and motion.",
+				keys = customize.KEYS,
 				wide = true,
 				control = customize.panel,
 			},
@@ -645,7 +635,7 @@ local pages: { Page } = {
 							button("Reset everything", function()
 								reset_all_armed:set(false)
 								ui.invoke("reset_settings", { keys = {} })
-							end, { bg = "$danger", border_color = "$danger", color = "#FFFFFF" }),
+							end, { bg = "$accent", border_color = "$accent", color = "$accent.text" }),
 						},
 					})
 				end,
@@ -713,7 +703,8 @@ end
 local function nav(): Node
 	local items = {}
 	for _, p in pages do
-		table.insert(items, ui.button {
+		local glyph, alive = icons.live(p.icon, 16)
+		table.insert(items, ui.button(dither.hover({
 			label = p.label,
 			on_click = function()
 				query:set("")
@@ -724,30 +715,18 @@ local function nav(): Node
 			px = 12,
 			gap = 12,
 			items = "center",
-			rounded = "$radius.md",
-			bg = function()
-				return if page:get() == p.id and query:get() == "" then "$surface.raised" else "#00000000"
-			end,
+			bg = "#00000000",
 			color = function()
 				return if page:get() == p.id and query:get() == "" then "$text.primary" else "$text.secondary"
 			end,
-			hover = { bg = "$hover", color = "$text.primary" },
+			hover = { color = "$text.primary" },
 			relative = true,
-			ui.show(function()
+			dither.selected(function()
 				return page:get() == p.id and query:get() == ""
-			end, ui.div {
-				absolute = true,
-				left = 0,
-				top = 11,
-				w = 3,
-				h = 16,
-				rounded = "$radius.full",
-				bg = "$accent",
-				shadow = { x = 0, y = 0, blur = 8, spread = 0, color = "$app.glow" },
-			}),
-			ui.div { color = "$accent", icons.icon(p.icon, 16) },
+			end),
+			glyph,
 			ui.text { p.label },
-		})
+		}, alive)))
 	end
 	return ui.column {
 		w = 260,
@@ -771,14 +750,13 @@ local function nav(): Node
 			gap = 8,
 			mb = 8,
 			items = "center",
-			rounded = "$radius.md",
 			bg = "$surface.sunken",
 			border = 1,
 			border_color = function()
 				return if find_focused:get() then "$accent" else "$border.subtle"
 			end,
 			color = "$text.tertiary",
-			icons.icon("search", 14),
+			icons.icon("search", 16),
 			ui.input {
 				value = query,
 				label = "Find a setting",
@@ -790,7 +768,8 @@ local function nav(): Node
 				bg = "#00000000",
 				text_size = 13,
 				caret_color = "$accent",
-				-- The box around it draws the border, amber while focused.
+				placeholder_color = "$text.tertiary",
+				-- The box around it draws the border, white while focused.
 				border = 0,
 				focus = { border = 0 },
 				on_focus = function()
@@ -882,17 +861,18 @@ local function body(): Node
 	return ui.row {
 		w_full = true,
 		h_full = true,
-		theme = theme.scope(state.setting),
-		bg = "$app.chrome",
+		bg = "$surface.base",
 		nav(),
-		ui.scroll {
+		ui.div {
+			relative = true,
 			grow = 1,
 			min_w = 0,
 			h_full = true,
-			bg = "$surface.base",
-			rounded_tl = "$radius.lg",
-			border_sides = { 1, 0, 0, 1 },
+			border_sides = { 0, 0, 0, 1 },
 			border_color = "$border.subtle",
+		ui.scroll {
+			w_full = true,
+			h_full = true,
 			scrollbar = true,
 			ui.column {
 				w_full = true,
@@ -903,6 +883,10 @@ local function body(): Node
 					return query:get() ~= ""
 				end, results_view(), page_view()),
 			},
+		},
+			dither.reveal(function()
+				return page:get()
+			end),
 		},
 	}
 end

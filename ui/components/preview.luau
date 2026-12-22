@@ -4,6 +4,8 @@
 
 local state = require("../state")
 local common = require("./common")
+local dither = require("./dither")
+local theme = require("../theme")
 local highlight = require("./highlight")
 
 -- Its width is a setting, dragged at its left edge (double click: back
@@ -96,6 +98,60 @@ local function message(): Node
 	}
 end
 
+-- The picture, one bit deep: white blocks where it's light. Each block turns
+-- to the real picture as `layerParam0` passes its threshold, from the
+-- pointer outwards (layerParam1, 2).
+local one_bit = ui.layer_shader(dither.WGSL .. [[
+fn layer(input: LayerInput) -> vec4<f32> {
+	let cell = floor(input.p / 2.0);
+	let b = bayer(cell);
+	let origin = input.params[0].yz * input.size;
+	let far = length(input.p - origin) / max(length(input.size), 1.0);
+	let shown = clamp(input.params[0].x * 2.0 - far, 0.0, 1.0);
+	if (b < shown) { return input.color; }
+	let c = zgx_sample((cell + vec2<f32>(0.5)) * 2.0);
+	let light = dot(c.rgb, vec3<f32>(0.299, 0.587, 0.114));
+	// A little contrast, so greys don't all land on the same half-tone.
+	let v = clamp((light - 0.5) * 1.25 + 0.5, 0.02, 1.0);
+	return vec4<f32>(vec3<f32>(select(0.0, 1.0, b < v)), select(0.0, 1.0, c.a > 0.5));
+}]])
+
+local motion = theme.motion(state.setting)
+
+local function shown_picture(dots: boolean): Node
+	local el: any = nil
+	local props: { [any]: any } = {
+		w_full = true,
+		h_full = true,
+		ui.image {
+			src = function()
+				local x = p()
+				return if x and x.image then x.image else ""
+			end,
+			w_full = true,
+			h_full = true,
+			fit = "contain",
+		},
+	}
+	if dots then
+		props.layer_shader = one_bit
+		props.layer_params = { { 0, 0.5, 0.5, 0 } }
+		props.on_mount = function(e)
+			el = e
+		end
+		props.on_hover = function(inside: boolean)
+			if el then
+				anime.animate(el, {
+					layerParam0 = if inside then 1 else 0,
+					duration = if motion() then 420 else 0,
+					ease = "linear",
+				})
+			end
+		end
+	end
+	return ui.div(props)
+end
+
 local function picture(): Node
 	return ui.div {
 		w_full = true,
@@ -103,21 +159,15 @@ local function picture(): Node
 		shrink = 0,
 		items = "center",
 		justify = "center",
-		rounded = "$radius.md",
 		bg = "$surface.sunken",
 		overflow = "hidden",
 		ui.switch(function()
 			local x = p()
 			return if x and x.content == "image" then "image" else "icon"
 		end, {
-			image = ui.image {
-				src = function()
-					return field("image")() or ""
-				end,
-				w_full = true,
-				h_full = true,
-				fit = "contain",
-			},
+			image = ui.show(function()
+				return state.setting("dither_pictures") ~= false
+			end, shown_picture(true), shown_picture(false)),
 			icon = common.file_icon(function()
 				return field("icon")() or ""
 			end, function()
@@ -246,6 +296,11 @@ return function(): Node
 			local x = p()
 			return x ~= nil and x.state == "item"
 		end, item(), message()),
+		-- What it shows materializes as the selection moves.
+		dither.reveal(function()
+			local x = p()
+			return if x and x.state == "item" then x.name else nil
+		end, 4, 200),
 		edge(),
 	}
 end

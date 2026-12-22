@@ -2,7 +2,9 @@
 -- "Update later". Rust: crates/pane-app/src/updates.rs (shared "update").
 
 local state = require("../state")
+local theme = require("../theme")
 local icons = require("./icons")
+local meter = require("./meter")
 
 local M = {}
 
@@ -37,7 +39,6 @@ local function secondary(label: string, on_click: () -> ()): Node
 		on_click = on_click,
 		px = 14,
 		h = 34,
-		rounded = "$radius.md",
 		bg = "$surface.raised",
 		border = 1,
 		border_color = "$border.subtle",
@@ -54,39 +55,32 @@ local function primary(label: string, icon: string, on_click: () -> ()): Node
 		h = 34,
 		gap = 8,
 		items = "center",
-		rounded = "$radius.md",
 		bg = "$accent",
 		color = "$accent.text",
-		shadow = { x = 0, y = 0, blur = 14, spread = 0, color = "$app.glow" },
 		hover = { bg = "$accent.hover" },
 		on_mount = function(el)
 			el:focus()
 		end,
-		icons.icon(icon, 14, "$accent.text"),
+		icons.icon(icon, 16),
 		ui.text { label, weight = 600 },
 	}
 end
 
--- The progress bar: a track with an accent fill that glows at its edge.
+-- The progress bar, in blocks.
 local function progress_bar(): Node
-	return ui.div {
+	return meter.meter {
+		data = function()
+			return { bytes = { apps = math.clamp(u().progress or 0, 0, 1) }, total = 1 }
+		end,
+		scanning = function()
+			return u().phase == "downloading"
+		end,
+		motion = theme.motion(state.setting),
+		dot = 6,
+		gap = 2,
 		w_full = true,
-		h = 8,
-		rounded = "$radius.full",
-		bg = "$surface.sunken",
-		border = 1,
-		border_color = "$border.subtle",
-		overflow = "hidden",
-		ui.div {
-			h_full = true,
-			w = function()
-				local p = math.clamp(u().progress or 0, 0, 1)
-				return `{math.max(2, math.floor(p * 1000) / 10)}%`
-			end,
-			rounded = "$radius.full",
-			bg = "$accent",
-			shadow = { x = 0, y = 0, blur = 10, spread = 0, color = "$app.glow" },
-		},
+		h = 22,
+		label = "Download progress",
 	}
 end
 
@@ -98,12 +92,12 @@ local function header(icon: string, title: () -> string, sub: () -> string): Nod
 		ui.div {
 			w = 40,
 			h = 40,
-			rounded = "$radius.lg",
-			bg = "$selection.item",
+			border = 1,
+			border_color = "$border.strong",
 			items = "center",
 			justify = "center",
 			shrink = 0,
-			icons.icon(icon, 20, "$accent"),
+			icons.icon(icon, 16),
 		},
 		ui.column {
 			grow = 1,
@@ -222,11 +216,8 @@ function M.dialog(): Node
 				w = 440,
 				p = 24,
 				bg = "$surface.overlay",
-				rounded = "$radius.xl",
 				border = 1,
-				border_color = "$border.subtle",
-				shadow = "$shadow.lg",
-				inset_shadow = { x = 0, y = 1, color = "$app.highlight" },
+				border_color = "$border.strong",
 				ui.switch(phase, {
 					downloading = downloading(),
 					ready = ready(),

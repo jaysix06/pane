@@ -1,77 +1,926 @@
--- Pane's icon set: small stroke icons drawn for Pane (24-unit grid, 1.75
--- stroke, round caps), tinted by the text colour around them. File and
--- folder icons stay the real shell icons; these are for the chrome.
+-- Pane's icon set: pixel art on a 16 by 16 grid, drawn for Pane. A solid
+-- outline ("#") with dithered shading ("o"), lit from the top left like the
+-- app icon. Tinted by the text colour around them, so an icon follows its
+-- button's hover. File types have icons here too (`for_file`).
+--
+-- Art may be smaller than the grid: it's centred. One art pixel is one
+-- point, so an icon is crisp at 16 (and at 32, 48, 64...).
 
 local M = {}
 
-local paths: { [string]: string } = {
-	back = "M15 5l-7 7 7 7",
-	forward = "M9 5l7 7-7 7",
-	up = "M12 19V6M6 11l6-6 6 6",
-	refresh = "M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v3.9h-3.9",
-	plus = "M12 5v14M5 12h14",
-	close = "M6.5 6.5l11 11M17.5 6.5l-11 11",
-	more = "M6 12h.01M12 12h.01M18 12h.01",
-	details = "M4 6h16M4 12h16M4 18h16M8.5 4v16",
-	list = "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
-	grid = "M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z",
-	command = "M3.5 7h17v10h-17zM7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17.5 10.5h.01M8 14h8",
-	settings = "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 13.5l1.6 1.2-2 3.5-1.9-.7a7.5 7.5 0 0 1-2 1.2L14.8 21h-4l-.3-2.3a7.5 7.5 0 0 1-2-1.2l-1.9.7-2-3.5 1.6-1.2a7.6 7.6 0 0 1 0-2.4L4.6 9.9l2-3.5 1.9.7a7.5 7.5 0 0 1 2-1.2L10.8 3h4l.3 2.3a7.5 7.5 0 0 1 2 1.2l1.9-.7 2 3.5-1.6 1.2a7.6 7.6 0 0 1 0 2.4z",
-	info = "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 11v5.5M12 7.75h.01",
-	preview = "M4 5h16v14H4zM14 5v14M16.5 9h1.5M16.5 12h1.5",
-	sort = "M7 5v14M4 16l3 3 3-3M14 7h6M14 12h4.5M14 17h3",
-	search = "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20",
-	pin = "M9 4h6l-1 5 3 3H7l3-3-1-5zM12 15v5",
-	home = "M4 11l8-6.5 8 6.5M6.5 9.5V19h11V9.5",
-	overview = "M4 19V12M9.3 19V7M14.6 19v-9M20 19V5",
-	drive = "M4 14h16v5H4zM4 14l2.5-8h11L20 14M16.5 16.5h.01",
-	computer = "M4 5h16v11H4zM9 20h6M12 16v4",
-	folder = "M3.5 7.5V18a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1V9.5a1 1 0 0 0-1-1h-7l-2-2.5h-6a1 1 0 0 0-1 1z",
-	desktop = "M4 5h16v10H4zM8 19h8M12 15v4",
-	download = "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19.5h14",
-	doc = "M7 3.5h7l4 4V20H7zM14 3.5V8h4M9.5 12.5h5M9.5 16h5",
-	image = "M4.5 5h15v14h-15zM4.5 16l4.5-4.5 4 4 2.5-2.5 4 4M15 9.5h.01",
-	video = "M4 6.5h11v11H4zM15 10.5l5-3v9l-5-3",
-	music = "M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
-	apps = "M5 5h5.5v5.5H5zM13.5 5H19v5.5h-5.5zM5 13.5h5.5V19H5zM16.25 13.5v5.5M13.5 16.25H19",
-	games = "M7 9h10a4 4 0 0 1 3.9 4.9l-.6 2.6a2 2 0 0 1-3.4.9L15 15.5H9l-1.9 1.9a2 2 0 0 1-3.4-.9l-.6-2.6A4 4 0 0 1 7 9zM8 11.5v3M6.5 13h3M15.5 12.5h.01M17 14h.01",
-	code = "M8.5 7L4 12l4.5 5M15.5 7l4.5 5-4.5 5M13.5 5l-3 14",
-	broom = "M14.5 4l-4 8M6 13h9l1.5 7h-12zM9 16.5v3.5M12 16.5v3.5",
-	chip = "M7 7h10v10H7zM10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5",
-	trash = "M5 7h14M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10.5 11v5M13.5 11v5",
-	dots = "M6 12h.01M12 12h.01M18 12h.01",
-	sparkle = "M12 4l1.6 4.8L18.5 10.5l-4.9 1.7L12 17l-1.6-4.8L5.5 10.5l4.9-1.7zM18.5 16.5l.6 1.8 1.9.6-1.9.7-.6 1.8-.6-1.8-1.9-.7 1.9-.6z",
-	palette = "M12 4a8 8 0 1 0 0 16c1.2 0 1.8-.8 1.8-1.7 0-1.2-1-1.6-1-2.6 0-.9.7-1.6 1.6-1.6H17a3 3 0 0 0 3-3C20 7.3 16.4 4 12 4zM8 11h.01M10.5 7.8h.01M14.5 7.8h.01",
-	bolt = "M13 3.5L5.5 13.5h6L11 20.5l7.5-10h-6z",
-	shield = "M12 3.5l7 3v5.5c0 4-3 7.2-7 8.5-4-1.3-7-4.5-7-8.5V6.5z",
-	check = "M5 12.5l4.5 4.5L19 7.5",
-	chevron = "M9 6l6 6-6 6",
-	link = "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
-	external = "M14 4h6v6M20 4l-8 8M18 14v5H5V6h5",
-	cut = "M8.5 8.5a2.5 2.5 0 1 1-3.5-3.5 2.5 2.5 0 0 1 3.5 3.5zM8.5 15.5a2.5 2.5 0 1 0-3.5 3.5 2.5 2.5 0 0 0 3.5-3.5zM8.5 8.5L19 19M8.5 15.5L19 5",
-	copy = "M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9",
-	paste = "M9 4.5h6v3H9zM9 6H6v14h12V6h-3M9.5 12.5h5M9.5 16h5",
-	rename = "M4 17.5V20h2.5L17.8 8.7l-2.5-2.5zM14 7.5l2.5 2.5M13 20h7",
-	folder_plus = "M3.5 7.5V18a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1V9.5a1 1 0 0 0-1-1h-7l-2-2.5h-6a1 1 0 0 0-1 1zM12 11.5v5M9.5 14h5",
-	warning = "M12 4l9 15.5H3zM12 10v4.5M12 17h.01",
-	pause = "M9 6v12M15 6v12",
-	play = "M8 5.5v13l10.5-6.5z",
+local art: { [string]: string } = {
+	back = [[
+.....#......
+....##......
+...#o#......
+..#oo#######
+.#ooooooooo#
+#oooooooooo#
+.#ooooooooo#
+..#oo#######
+...#o#......
+....##......
+.....#......]],
+	refresh = [[
+....#####....
+..##ooooo##.#
+.#oo#####o###
+.#o#.....####
+#o#.....#####
+#o#..........
+#o#..........
+#o#.......#o#
+.#o#.....#o#.
+.#oo#####oo#.
+..##ooooo##..
+....#####....]],
+	plus = [[
+....####....
+....#oo#....
+....#oo#....
+....#oo#....
+#####oo#####
+#oooooooooo#
+#oooooooooo#
+#####oo#####
+....#oo#....
+....#oo#....
+....#oo#....
+....####....]],
+	close = [[
+##......##
+###....###
+.###..###.
+..######..
+...####...
+...####...
+..######..
+.###..###.
+###....###
+##......##]],
+	more = [[
+###.###.###
+#o#.#o#.#o#
+###.###.###]],
+	details = [[
+####.#########
+#oo#.#ooooooo#
+####.#########
+..............
+####.#########
+#oo#.#ooooooo#
+####.#########
+..............
+####.#########
+#oo#.#ooooooo#
+####.#########]],
+	list = [[
+##..#########
+##..ooooooooo
+.............
+##..#########
+##..ooooooooo
+.............
+##..#########
+##..ooooooooo
+.............
+##..#########
+##..ooooooooo]],
+	grid = [[
+######.######
+#oooo#.#oooo#
+#oooo#.#oooo#
+#oooo#.#oooo#
+#oooo#.#oooo#
+######.######
+.............
+######.######
+#oooo#.#oooo#
+#oooo#.#oooo#
+#oooo#.#oooo#
+#oooo#.#oooo#
+######.######]],
+	command = [[
+##############
+#oooooooooooo#
+##############
+#............#
+#.##.........#
+#..##........#
+#...##.......#
+#..##........#
+#.##..#####..#
+#............#
+##############]],
+	settings = [[
+.....####.....
+..##.#oo#.##..
+.#oo##oo##oo#.
+.#oooooooooo#.
+..#ooo##ooo#..
+.##oo#..#oo##.
+#ooo#....#ooo#
+#ooo#....#ooo#
+.##oo#..#oo##.
+..#ooo##ooo#..
+.#oooooooooo#.
+.#oo##oo##oo#.
+..##.#oo#.##..
+.....####.....]],
+	info = [[
+....#####....
+..##.....##..
+.#...##....#.
+.#...##...o#.
+#.........oo#
+#...###...oo#
+#....##...oo#
+#....##..ooo#
+#....##..ooo#
+.#..####.oo#.
+.#......ooo#.
+..##ooooo##..
+....#####....]],
+	preview = [[
+##############
+#.......#oooo#
+#.####..#oooo#
+#.......#oooo#
+#.#####.#oooo#
+#.......#oooo#
+#.###...#oooo#
+#.......#oooo#
+#.......#oooo#
+##############]],
+	sort = [[
+..##..........
+..##..########
+..##..########
+..##..........
+..##..######..
+..##..oooooo..
+..##..........
+######........
+.####.####....
+..##..oooo....]],
+	search = [[
+...#####.....
+..#.....#....
+.#..oo...#...
+#..oo.....#..
+#.oo......#..
+#.o.......#..
+#........o#..
+#.......oo#..
+.#.....oo#...
+..#..ooo##...
+...#####.###.
+.........####
+..........###]],
+	pin = [[
+..#######..
+...#..o#...
+...#..o#...
+...#..o#...
+..#...oo#..
+.#....ooo#.
+###########
+....###....
+.....#.....
+.....#.....
+.....#.....
+.....#.....]],
+	home = [[
+......##......
+.....####.....
+....##oo##....
+...##oooo##...
+..##oooooo##..
+.##........##.
+####......####
+..#..####..#..
+..#..#oo#..#..
+..#..#oo#.o#..
+..#..#oo#.o#..
+..#..#oo#oo#..
+..##########..]],
+	overview = [[
+..........###
+..........#o#
+..........#o#
+.....###..#o#
+.....#o#..#o#
+.....#o#..#o#
+.....#o#..#o#
+###..#o#..#o#
+#o#..#o#..#o#
+#o#..#o#..#o#
+###..###..###]],
+	drive = [[
+..##########..
+.#..........#.
+.#..........#.
+##############
+#oooooooooooo#
+#ooooooooo##o#
+#ooooooooo##o#
+##############]],
+	computer = [[
+##############
+#............#
+#...........o#
+#..........oo#
+#.........ooo#
+#........oooo#
+#.......ooooo#
+##############
+.....####.....
+.....#oo#.....
+...########...]],
+	folder = [[
+.#####........
+#.....#.......
+#......######.
+#............#
+##############
+#............#
+#...........o#
+#..........oo#
+#........oooo#
+#......oooooo#
+#oooooooooooo#
+.############.]],
+	desktop = [[
+##############
+#............#
+#.##.........#
+#.##.........#
+#............#
+#.##........o#
+#.##.......oo#
+#.........ooo#
+##############
+#o#oooooooooo#
+##############]],
+	download = [[
+....####....
+....#oo#....
+....#oo#....
+....#oo#....
+..###oo###..
+...#oooo#...
+....#oo#....
+.....##.....
+............
+#..........#
+#..........#
+############]],
+	doc = [[
+########...
+#......##..
+#......#.#.
+#......####
+#.........#
+#.######..#
+#.........#
+#.#######.#
+#........o#
+#.#####.oo#
+#......ooo#
+#....ooooo#
+###########]],
+	image = [[
+##############
+#............#
+#..###.......#
+#..###.......#
+#..###...#...#
+#.......#o#..#
+#...#..#ooo#.#
+#..#o##ooooo##
+#.#oooooooooo#
+##ooooooooooo#
+##############]],
+	video = [[
+##############
+#.#........#.#
+###..#.....###
+#.#..##....#.#
+###..#.#...###
+#.#..#oo#..#.#
+###..#.#...###
+#.#..##....#.#
+###..#.....###
+#.#........#.#
+##############]],
+	music = [[
+....########
+....#oooooo#
+....########
+....#......#
+....#......#
+....#......#
+....#......#
+..###....###
+.#oo#...#oo#
+#ooo#..#ooo#
+#oo#...#oo#.
+.##.....##..]],
+	apps = [[
+######.######
+#oooo#.#....#
+#oooo#.#....#
+#oooo#.#....#
+#oooo#.#....#
+######.######
+.............
+######...##..
+#....#...##..
+#....#.######
+#....#.######
+#....#...##..
+######...##..]],
+	games = [[
+..##########..
+.#..........#.
+#..#......##.#
+#.###.....##.#
+#..#...##...o#
+#......##..oo#
+#.........ooo#
+#ooo######ooo#
+#oo#......#oo#
+.##........##.]],
+	code = [[
+...##....##...
+..##..oo..##..
+.##...oo...##.
+##...oo.....##
+##...oo.....##
+.##.oo.....##.
+..##oo....##..
+...##....##...]],
+	broom = [[
+..........##
+.........##.
+........##..
+.......##...
+..#####.....
+.#ooooo#....
+#ooooooo#...
+#ooooooo#...
+#o#oo#oo#...
+#o#oo#oo#...
+#########...]],
+	chip = [[
+...#.#..#.#...
+...#.#..#.#...
+..##########..
+###........###
+..#.oooooo.#..
+###.oooooo.###
+..#.oooooo.#..
+..#.oooooo.#..
+###.oooooo.###
+..#.oooooo.#..
+###........###
+..##########..
+...#.#..#.#...
+...#.#..#.#...]],
+	trash = [[
+....####....
+############
+............
+.##########.
+.#..#..#.o#.
+.#..#..#.o#.
+.#..#..#.o#.
+.#..#..#.o#.
+.#..#..#.o#.
+.#..#..#.o#.
+.#.......o#.
+.##########.]],
+	sparkle = [[
+......#......
+......#......
+.....#o#.....
+.....#o#.....
+....#ooo#....
+..##ooooo##..
+##ooooooooo##
+..##ooooo##..
+....#ooo#....
+.....#o#.....
+.....#o#.....
+......#......
+......#......]],
+	-- Half light, half dither: how Pane looks.
+	palette = [[
+....#####....
+..##..#oo##..
+.#....#oooo#.
+.#....#oooo#.
+#.....#ooooo#
+#.....#ooooo#
+#.....#ooooo#
+#.....#ooooo#
+#.....#ooooo#
+.#....#oooo#.
+.#....#oooo#.
+..##..#oo##..
+....#####....]],
+	bolt = [[
+.....####.
+....#oo#..
+...#oo#...
+..#oo#....
+.#oo#####.
+#ooooooo#.
+####ooo#..
+...#oo#...
+..#oo#....
+..#o#.....
+.#o#......
+.##.......]],
+	shield = [[
+############
+#.....ooooo#
+#.....ooooo#
+#.....ooooo#
+#.....ooooo#
+#.....ooooo#
+.#....oooo#.
+.#....oooo#.
+..#...ooo#..
+...#..oo#...
+....#.o#....
+.....##.....]],
+	check = [[
+..........##
+.........###
+........###.
+##.....###..
+###...###...
+.###.###....
+..#####.....
+...###......
+....#.......]],
+	chevron = [[
+##....
+###...
+.###..
+..###.
+...###
+..###.
+.###..
+###...
+##....]],
+	link = [[
+.#####..#####.
+#.....##.....#
+#.####..####.#
+#.#..####..#.#
+#.#..####..#.#
+#.####..####.#
+#.....##.....#
+.#####..#####.]],
+	external = [[
+.......######
+.........####
+........#####
+######.###.##
+#.....###..##
+#....###...##
+#...###......
+#..###...#...
+#.......o#...
+#......oo#...
+#....oooo#...
+##########...]],
+	cut = [[
+.#........#.
+.##......##.
+..##....##..
+...##..##...
+....####....
+.....##.....
+....####....
+.####..####.
+#oo#....#oo#
+#oo#....#oo#
+#oo#....#oo#
+.##......##.]],
+	copy = [[
+########.....
+#......#.....
+#......#.....
+#..##########
+#..#........#
+#..#........#
+#..#.......o#
+####......oo#
+...#.....ooo#
+...#....oooo#
+...#..oooooo#
+...##########]],
+	paste = [[
+....####....
+.####oo####.
+.#..####..#.
+.#........#.
+.#.######.#.
+.#........#.
+.#.#####.o#.
+.#......oo#.
+.#.####ooo#.
+.#....oooo#.
+.#..oooooo#.
+.##########.]],
+	rename = [[
+..........##..
+.........#oo#.
+........#oooo#
+.......#oooo#.
+......#oooo#..
+.....#oooo#...
+....#oooo#....
+...#oooo#.....
+..##ooo#......
+..#.##........
+..##..........
+##############]],
+	folder_plus = [[
+.#####........
+#.....#.......
+#......######.
+#............#
+##############
+#............#
+#....##......#
+#....##.....o#
+#..######..oo#
+#..######.ooo#
+#....##..oooo#
+#....##.ooooo#
+.############.]],
+	warning = [[
+......##......
+.....#..#.....
+.....#..#.....
+....#....#....
+....#.##.#....
+...#..##..#...
+...#..##.o#...
+..#...##.oo#..
+..#......oo#..
+.#....##.ooo#.
+.#....##.ooo#.
+#.......ooooo#
+##############]],
+	pause = [[
+####..####
+#oo#..#oo#
+#oo#..#oo#
+#oo#..#oo#
+#oo#..#oo#
+#oo#..#oo#
+#oo#..#oo#
+#oo#..#oo#
+#oo#..#oo#
+####..####]],
+	play = [[
+##........
+#o##......
+#ooo##....
+#ooooo##..
+#ooooooo##
+#ooooooo##
+#ooooo##..
+#ooo##....
+#o##......
+##........]],
+	-- File types ------------------------------------------------------------
+	file = [[
+########...
+#......##..
+#......#.#.
+#......####
+#.........#
+#.........#
+#.........#
+#........o#
+#.......oo#
+#......ooo#
+#.....oooo#
+#...oooooo#
+###########]],
+	archive = [[
+###########
+#...##....#
+#...oo....#
+#...##....#
+#...oo....#
+#...##....#
+#...oo...o#
+#..####..o#
+#..#oo#.oo#
+#..#oo#.oo#
+#..####ooo#
+#....ooooo#
+###########]],
+	sheet = [[
+#############
+#ooo#ooo#ooo#
+#############
+#...#...#...#
+#...#...#...#
+#############
+#...#...#..o#
+#...#...#.oo#
+#############
+#...#..o#ooo#
+#...#.oo#ooo#
+#############]],
+	app = [[
+##############
+#oooooooo#.#.#
+##############
+#............#
+#...........o#
+#..........oo#
+#.........ooo#
+#.......ooooo#
+#....oooooooo#
+##############]],
+	config = [[
+.###......###.
+.#.#......#.#.
+##########.###
+.#.#......#.#.
+.###......###.
+..............
+......###.....
+......#.#.....
+#######.######
+......#.#.....
+......###.....]],
 }
 
-M.names = paths
+-- The grid -----------------------------------------------------------------
 
--- An icon node: `size` points, tinted `color` (default: the text colour).
-function M.icon(name: string, size: number?, color: any?): Node
-	local d = paths[name] or paths.dots
+type Grid = { { string } }
+local SIDE = 16
+
+local function parse(text: string): Grid
+	local lines = string.split(text, "\n")
+	local w = 0
+	for _, l in lines do
+		w = math.max(w, #l)
+	end
+	local left, top = math.floor((SIDE - w) / 2), math.floor((SIDE - #lines) / 2)
+	local g: Grid = {}
+	for y = 1, SIDE do
+		local row = table.create(SIDE, ".")
+		local l = lines[y - top]
+		if l then
+			for x = 1, #l do
+				row[left + x] = string.sub(l, x, x)
+			end
+		end
+		g[y] = row
+	end
+	return g
+end
+
+local grids: { [string]: Grid } = {}
+for name, text in art do
+	grids[name] = parse(text)
+end
+
+-- The same art, turned: forward is back mirrored, up is back on its side.
+local function turned(g: Grid, at: (x: number, y: number) -> (number, number)): Grid
+	local out: Grid = {}
+	for y = 1, SIDE do
+		out[y] = {}
+		for x = 1, SIDE do
+			local sx, sy = at(x, y)
+			out[y][x] = g[sy][sx]
+		end
+	end
+	return out
+end
+grids.forward = turned(grids.back, function(x, y)
+	return SIDE + 1 - x, y
+end)
+grids.up = turned(grids.back, function(x, y)
+	return y, x
+end)
+grids.dots = grids.more
+
+-- Drawing -------------------------------------------------------------------
+
+-- 4 by 4 ordered-dither thresholds, as the app icon and the shaders use.
+local BAYER = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 }
+local function bayer(x: number, y: number): number
+	return (BAYER[(y % 4) * 4 + x % 4 + 1] + 0.5) / 16
+end
+
+-- An SVG of `n` by `n` unit squares where `lit(x, y)` (from 0), each row's
+-- runs as one rectangle.
+local function squares(n: number, box: string, lit: (x: number, y: number) -> boolean): string
+	local d = {}
+	for y = 0, n - 1 do
+		local x = 0
+		while x < n do
+			if lit(x, y) then
+				local from = x
+				while x < n and lit(x, y) do
+					x += 1
+				end
+				table.insert(d, `M{from} {y}h{x - from}v1h{from - x}z`)
+			else
+				x += 1
+			end
+		end
+	end
+	return `code:<svg xmlns='http://www.w3.org/2000/svg' viewBox='{box}' shape-rendering='crispEdges'><path fill='white' d='{table.concat(d)}'/></svg>`
+end
+
+-- The hover animation: a wave of light runs through the shading. Frame 0 is
+-- the icon at rest, an even checker.
+local FRAMES = 8
+local FRAME_MS = 70
+
+local cache: { [string]: string } = {}
+
+local function source(name: string, frame: number, small: boolean): string
+	local key = `{name}:{frame}:{small}`
+	local hit = cache[key]
+	if hit then
+		return hit
+	end
+	local g = grids[name] or grids.dots
+	-- Small icons (a tab's ×) show the middle 12 of the grid, pixels as large.
+	local out = squares(SIDE, if small then "2 2 12 12" else "0 0 16 16", function(x, y)
+		local c = g[y + 1][x + 1]
+		if c == "#" then
+			return true
+		elseif c ~= "o" then
+			return false
+		elseif frame == 0 then
+			return (x + y) % 2 == 0
+		end
+		local wave = math.sin(((x + y) / 14 - frame / FRAMES) * math.pi * 2)
+		return bayer(x, y) < 0.5 + 0.5 * wave
+	end)
+	cache[key] = out
+	return out
+end
+
+-- The icon large (a grid tile, the preview pane): the outline in big
+-- pixels, the shading dithered finer and fading to the bottom right.
+local function big_source(name: string): string
+	local key = `big:{name}`
+	local hit = cache[key]
+	if hit then
+		return hit
+	end
+	local g = grids[name] or grids.file
+	local n = SIDE * 2
+	local out = squares(n, `0 0 {n} {n}`, function(x, y)
+		local c = g[y // 2 + 1][x // 2 + 1]
+		if c == "o" then
+			return bayer(x, y) < 0.2 + 0.6 * (x + y) / (n * 2)
+		end
+		return c == "#"
+	end)
+	cache[key] = out
+	return out
+end
+
+function M.exists(name: string): boolean
+	return grids[name] ~= nil
+end
+
+-- Whether icons may move (Settings → Appearance → Motion). Set by app.luau:
+-- this module can't reach the settings itself.
+M.motion = function(): boolean
+	return true
+end
+
+-- Only one thing is hovered at a time, so one clock runs them all: which
+-- icon moves, and its frame. The rest don't follow the clock.
+local live_id = ui.state("live_id", 0)
+local live_frame = ui.state("live_frame", 0)
+local next_id = 0
+local stop: (() -> ())? = nil
+
+local function side_of(size: number?): (number, boolean)
 	local s = size or 16
+	return if s <= 13 then 12 elseif s >= 28 then 32 else 16, s <= 13
+end
+
+-- An icon that comes alive while what it's in is hovered: the node, and
+-- what to call from that element's `on_hover`.
+function M.live(name: string, size: number?, color: any?): (Node, (inside: boolean) -> ())
+	local side, small = side_of(size)
+	next_id += 1
+	local id = next_id
+	local function hover(inside: boolean)
+		if not inside and live_id:peek() ~= id then
+			-- The next one's enter came before this leave.
+			return
+		end
+		if stop then
+			stop()
+			stop = nil
+		end
+		live_frame:set(0)
+		live_id:set(if inside then id else 0)
+		if inside and M.motion() then
+			stop = ui.every(FRAME_MS, function()
+				live_frame:set(live_frame:peek() % FRAMES + 1)
+			end)
+		end
+	end
 	return ui.svg {
-		code = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='{d}'/></svg>`,
-		w = s,
-		h = s,
+		src = function()
+			return source(name, if live_id:get() == id then live_frame:get() else 0, small)
+		end,
+		w = side,
+		h = side,
+		shrink = 0,
+		tint = color or "currentColor",
+		aria_hidden = true,
+	},
+		hover
+end
+
+-- An icon node, tinted `color` (default: the text colour). It draws at 12,
+-- 16 or 32 points, whichever `size` is nearest, so its pixels stay whole.
+function M.icon(name: string, size: number?, color: any?): Node
+	local side, small = side_of(size)
+	return ui.svg {
+		src = source(name, 0, small),
+		w = side,
+		h = side,
 		shrink = 0,
 		tint = color or "currentColor",
 		aria_hidden = true,
 	}
+end
+
+-- Files ---------------------------------------------------------------------
+
+local TYPES: { [string]: string } = {
+	image = "png jpg jpeg gif bmp webp tif tiff ico heic avif svg psd ai raw cr2 nef",
+	video = "mp4 mkv mov avi webm wmv m4v mpg mpeg flv",
+	music = "mp3 wav flac ogg m4a aac wma opus mid midi",
+	archive = "zip 7z rar tar gz bz2 xz zst cab iso jar apk",
+	code = "rs c h cpp hpp cs js ts jsx tsx go py rb php java kt swift lua luau sh ps1 bat cmd sql html htm css scss vue json xml",
+	sheet = "xls xlsx csv tsv ods",
+	doc = "txt md pdf doc docx rtf odt log ppt pptx epub",
+	config = "ini toml yaml yml cfg conf env lock reg inf sys dll",
+	app = "exe msi msix appx com scr lnk url",
+}
+local by_ext: { [string]: string } = {}
+for kind, exts in TYPES do
+	for ext in string.gmatch(exts, "%S+") do
+		by_ext[ext] = kind
+	end
+end
+
+-- The icon for one of Rust's icon keys (crates/pane-app/src/icons.rs): "d"
+-- a folder, "e:<ext>" a type, "p:C:\\" a drive. nil when the file has an icon
+-- of its own.
+function M.for_file(key: string, dir: boolean): string?
+	if string.match(key, "^p:%a:[/\\]?$") then
+		return "drive"
+	elseif dir then
+		return "folder"
+	elseif string.sub(key, 1, 2) == "e:" then
+		return by_ext[string.lower(string.sub(key, 3))] or "file"
+	end
+	return nil
+end
+
+-- The icon for a place, by its path as Rust tells it (nav.rs).
+function M.for_place(path: string): string
+	local special = ({ ["::overview"] = "overview", ["::thispc"] = "computer", ["::recycle"] = "trash" } :: { [string]: string })[path]
+	if special then
+		return special
+	elseif string.sub(path, 1, 9) == "::search|" then
+		return "search"
+	end
+	return if string.match(path, "^%a:[/\\]?$") then "drive" else "folder"
+end
+
+function M.src(name: string): string
+	return source(name, 0, false)
+end
+
+function M.big_src(name: string): string
+	return big_source(name)
 end
 
 return M

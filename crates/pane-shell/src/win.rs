@@ -1,12 +1,18 @@
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DwmSetWindowAttribute,
+};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Shell::{SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW, ShellExecuteW};
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{PCWSTR, w};
+use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, SW_SHOWNORMAL};
+use windows::core::{BOOL, PCWSTR, w};
 
 /// Joins this thread to a single-threaded COM apartment, as shell objects
 /// need. Safe to call again: a thread already in one stays as it is.
@@ -19,6 +25,45 @@ pub fn init_com() {
 pub fn active_window() -> HWND {
     // SAFETY: no arguments; returns null when this thread has none.
     unsafe { GetActiveWindow() }
+}
+
+/// The title bar colour `dress_windows` gives, as Windows takes it.
+static CAPTION: AtomicU32 = AtomicU32::new(DWMWA_COLOR_DEFAULT);
+
+/// Dresses this thread's windows as Pane is: square corners (Windows 11
+/// rounds them) and a black or white title bar, or Windows' own for `None`.
+/// Older Windows refuse either, which leaves them as they were.
+pub fn dress_windows(black: Option<bool>) {
+    unsafe extern "system" fn dress(hwnd: HWND, _: LPARAM) -> BOOL {
+        let corner = DWMWCP_DONOTROUND;
+        let caption = CAPTION.load(Ordering::Relaxed);
+        // SAFETY: a live window's handle, and values of the sizes given.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                std::ptr::from_ref(&corner).cast(),
+                size_of_val(&corner) as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                std::ptr::from_ref(&caption).cast(),
+                size_of_val(&caption) as u32,
+            );
+        }
+        true.into()
+    }
+    let caption = match black {
+        Some(true) => 0x0000_0000,
+        Some(false) => 0x00FF_FFFF,
+        None => DWMWA_COLOR_DEFAULT,
+    };
+    CAPTION.store(caption, Ordering::Relaxed);
+    // SAFETY: the callback only touches the handle it's given.
+    unsafe {
+        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(dress), LPARAM(0));
+    }
 }
 
 pub(crate) fn wide(path: &Path) -> Vec<u16> {
