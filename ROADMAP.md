@@ -1,8 +1,8 @@
 # Pane roadmap
 
-Where Pane is and what comes next. Latest release: **1.0.0** (black and white, pixel icons and dither, more of Explorer's commands, and a changelog after updates; 0.4.1: the sidebar runs up to the navigation bar and the command row shows the folder's name; 0.4.0 brought the Recycle Bin inside Pane, and Pane's own right-click menus; 0.3.0 brought drag-select, resizable columns and preview pane, item checkboxes, instant whole-drive search and zip browsing; 0.2.x brought Settings, folder search, session restore, the folder view redesign, and Milestone 6's polish and performance).
+Where Pane is and what comes next. Latest release: **1.1.0** (undo, split view and Quick Look; 1.0.0: black and white, pixel icons and dither, more of Explorer's commands, and a changelog after updates; 0.4.1: the sidebar runs up to the navigation bar and the command row shows the folder's name; 0.4.0 brought the Recycle Bin inside Pane, and Pane's own right-click menus; 0.3.0 brought drag-select, resizable columns and preview pane, item checkboxes, instant whole-drive search and zip browsing; 0.2.x brought Settings, folder search, session restore, the folder view redesign, and Milestone 6's polish and performance).
 
-**After 1.0.0 (not released):**
+**In 1.1.0:**
 
 - *Undo* (Ctrl+Z, the empty-space menu and More; `undo.rs`). The last 20 moves, copies, renames, deletes to the Recycle Bin and new files or folders. A copy or a new file is undone into the Recycle Bin, a new folder only if it's still empty, and an item that replaced or merged into another is left out. Forgotten when Pane closes. There is no redo.
 - *Split view* (Ctrl+\, the command row, the View menu). Each side is a tab, kept with the session. A bar over each side says where it is and which one is active; the address bar, commands and sidebar act on the active one. Tab changes side, F6 moves the selection across, Shift+F6 copies it (F5 stays Refresh), and the divider drags (a double click halves it). The preview pane steps aside while the view is split.
