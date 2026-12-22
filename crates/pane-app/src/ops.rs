@@ -135,6 +135,9 @@ pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str
         Progress(OpProgress),
         Done(Result<OpOutcome, String>),
     }
+    let touched = touched(&op);
+    // Into the bin, or out of it for good: the bin is read again after.
+    let bin_changed = matches!(op, Op::Delete { .. });
     let (tx, mut rx) = unbounded::<Msg>();
     let owner = hwnd();
     std::thread::Builder::new()
@@ -197,7 +200,11 @@ pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str
                     if let (Ok(out), Some(f)) = (&result, then.take()) {
                         f(out);
                     }
-                    app::refresh(&app2);
+                    app2.borrow().sizes.invalidate(&touched);
+                    if bin_changed {
+                        crate::bin::read(&app2);
+                    }
+                    app::reload(&app2);
                     app::refresh_places(&app2);
                     break;
                 }
@@ -365,8 +372,9 @@ pub fn restore(app: &AppRef) {
         }
     }
     app::select_none(app);
-    app::refresh(app);
-    app::refresh_places(app);
+    app.borrow().sizes.invalidate(&restored);
+    // The bin read again shows it (and the sidebar's count) without them.
+    crate::bin::read(app);
     let a = app.borrow();
     if let Some(first) = failed.first() {
         a.toast(&if failed.len() == 1 { format!("Couldn't restore {first}") } else { format!("{} items couldn't be restored. {first}", failed.len()) });
@@ -589,7 +597,7 @@ pub fn new_file(ops: &OpsRef, app: &AppRef, kind: &str) {
         Ok(_) => {
             app::select_name_after_load(app, &name);
             request_rename(ops, &name);
-            app::refresh(app);
+            app::reload(app);
         }
         Err(e) => app.borrow().toast(&format!("Couldn't create {name}: {e}")),
     }
@@ -677,5 +685,17 @@ mod tests {
         assert_eq!(time_left(s(12), 0.5), "15 s left");
         assert_eq!(time_left(s(60), 0.25), "3 min left");
         assert_eq!(time_left(s(600), 0.1), "1 h 30 min left");
+    }
+}
+
+/// The places `op` changed what's in: the folders a folder size holding
+/// them must be measured again for.
+fn touched(op: &Op) -> Vec<PathBuf> {
+    match op {
+        Op::Copy { to, .. } => vec![to.clone()],
+        Op::Move { from, to } => from.iter().cloned().chain([to.clone()]).collect(),
+        Op::Delete { paths, .. } | Op::Purge { paths } => paths.clone(),
+        Op::Rename { path, .. } => vec![path.clone()],
+        Op::NewFolder { parent, .. } => vec![parent.clone()],
     }
 }

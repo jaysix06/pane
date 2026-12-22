@@ -40,6 +40,8 @@ export type Nav = {
 	error: string?,
 	-- Search results: the query (path is the folder searched).
 	search: string?,
+	-- What filters the folder on screen, typed in the search box.
+	filter: string?,
 }
 export type Tab = { id: number, title: string, path: string, loading: boolean }
 -- A drive also has `used` (a fraction), `detail` ("124 GB free of 476 GB"),

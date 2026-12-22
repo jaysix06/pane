@@ -47,6 +47,13 @@ pub struct Tab {
     /// The search running for this tab, cancelled when it's replaced or the
     /// tab closes.
     pub search: Option<search::Cancel>,
+    /// The person asked for a refresh (F5): subfolders are counted and
+    /// measured again, not taken from what was measured before.
+    pub fresh: bool,
+    /// Typed in the search box: only rows whose name holds it show (the
+    /// whole listing is kept in `full` meanwhile). Empty for none.
+    pub filter: String,
+    pub full: Option<Full>,
 }
 
 impl Drop for Tab {
@@ -72,6 +79,37 @@ impl Tab {
             loading: false,
             pending_select: None,
             search: None,
+            fresh: false,
+            filter: String::new(),
+            full: None,
+        }
+    }
+
+    /// Every entry of the listing, filtered or not.
+    pub fn all_entries(&self) -> &[Entry] {
+        match &self.full {
+            Some(f) => &f.entries,
+            None => &self.entries,
+        }
+    }
+
+    /// Every row's root (This PC, the Recycle Bin), filtered or not.
+    pub fn all_roots(&self) -> &[PathBuf] {
+        match &self.full {
+            Some(f) => &f.roots,
+            None => &self.roots,
+        }
+    }
+
+    /// Puts the whole listing back on screen (no filter shows).
+    fn unfilter(&mut self) {
+        if let Some(full) = self.full.take() {
+            let old: Vec<String> = self.entries.iter().map(|e| e.name.clone()).collect();
+            let new: Vec<&str> = full.entries.iter().map(|e| e.name.as_str()).collect();
+            self.selection = self.selection.remap(&old, &new);
+            self.entries = full.entries;
+            self.rows = Value::List(full.rows);
+            self.roots = full.roots;
         }
     }
 
@@ -97,6 +135,54 @@ impl Tab {
     pub fn selected_paths(&self) -> Vec<PathBuf> {
         self.selection.indices().filter_map(|i| self.path_of(i)).collect()
     }
+}
+
+/// A tab's whole listing, kept while a filter shows part of it.
+pub struct Full {
+    entries: Vec<Entry>,
+    rows: Rc<[Value]>,
+    roots: Vec<PathBuf>,
+}
+
+/// The name a row is known by, to filter on: a search result's own name
+/// (not the path below the folder searched), a recycled item's old name.
+fn filter_name(name: &str) -> &str {
+    let name = name.split('\u{1}').next().unwrap_or(name);
+    name.rsplit('\\').next().unwrap_or(name)
+}
+
+/// Whether `name` matches what was typed: every word of it, in any case.
+/// `*` and `?` work as wildcards.
+pub fn filter_matches(name: &str, typed_lower: &str) -> bool {
+    let name = filter_name(name).to_lowercase();
+    typed_lower.split_whitespace().all(|word| {
+        if word.contains(['*', '?']) {
+            pane_scan::find::wildcard(word, &name)
+        } else {
+            name.contains(word)
+        }
+    })
+}
+
+/// Shows only tab's rows that match its filter, keeping the whole listing.
+fn show_filtered(tab: &mut Tab) {
+    tab.unfilter();
+    if tab.filter.trim().is_empty() {
+        return;
+    }
+    let typed = tab.filter.to_lowercase();
+    let Value::List(rows) = &tab.rows else { return };
+    let rows = rows.clone();
+    let keep: Vec<usize> = (0..tab.entries.len()).filter(|&i| filter_matches(&tab.entries[i].name, &typed)).collect();
+    let old: Vec<String> = tab.entries.iter().map(|e| e.name.clone()).collect();
+    let entries: Vec<Entry> = keep.iter().map(|&i| tab.entries[i].clone()).collect();
+    let shown_rows: Vec<Value> = keep.iter().filter_map(|&i| rows.get(i).cloned()).collect();
+    let roots: Vec<PathBuf> = keep.iter().filter_map(|&i| tab.roots.get(i).cloned()).collect();
+    let new: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    tab.selection = tab.selection.remap(&old, &new);
+    let full = Full { entries: std::mem::replace(&mut tab.entries, entries), rows, roots: std::mem::replace(&mut tab.roots, roots) };
+    tab.rows = Value::List(Rc::from(shown_rows));
+    tab.full = Some(full);
 }
 
 /// What the UI reads.
@@ -127,10 +213,12 @@ pub struct App {
     icons: Icons,
     pub thumbs: Thumbs,
     preview: Preview,
-    sizes: Sizes,
+    pub sizes: Sizes,
     pub tasks: TaskSpawner,
     watcher: Option<(PathBuf, pane_fs::Watcher)>,
-    watch_tx: UnboundedSender<PathBuf>,
+    watch_tx: UnboundedSender<(PathBuf, pane_fs::Changes)>,
+    /// The Recycle Bin, read in the background and kept current (bin.rs).
+    pub bin: crate::bin::Bin,
     save_pending: bool,
     session_path: PathBuf,
     session_pending: bool,
@@ -223,6 +311,7 @@ impl App {
             tasks: tasks.clone(),
             watcher: None,
             watch_tx,
+            bin: crate::bin::Bin::default(),
             save_pending: false,
             session_path,
             session_pending: false,
@@ -242,6 +331,7 @@ impl App {
         }
         tasks.spawn(midnight_loop(app.clone()));
         tasks.spawn(places_loop(app.clone()));
+        tasks.spawn(crate::bin::bin_loop(app.clone()));
         publish_tabs(&app);
         load(&app, active, false);
         app
@@ -386,8 +476,11 @@ fn rebuild_rows(app: &AppRef, index: usize) {
         if tab.loading {
             return;
         }
+        // Built for the whole listing; a filter then shows its part again.
+        tab.unfilter();
         let rows: Vec<Value> = tab.entries.iter().map(|e| row_text(e, &dir, &opts, search).value()).collect();
         tab.rows = Value::List(Rc::from(rows));
+        show_filtered(tab);
     }
     if index == app.borrow().active {
         publish_rows(app);
@@ -408,12 +501,14 @@ fn sort_by_folder_sizes(app: &AppRef) {
         let Some(known) = a.sizes.known(dir) else { return };
         let opts = a.sort_options(&a.tabs[index]);
         let tab = &mut a.tabs[index];
+        tab.unfilter();
         let old: Vec<String> = tab.entries.iter().map(|e| e.name.clone()).collect();
         pane_fs::sort_entries_by_size(&mut tab.entries, opts, |e| {
             if e.is_dir { known.get(&e.name).copied().unwrap_or(0) } else { e.size }
         });
         let new: Vec<&str> = tab.entries.iter().map(|e| e.name.as_str()).collect();
         if new.iter().zip(&old).all(|(n, o)| *n == o.as_str()) {
+            show_filtered(tab);
             return;
         }
         tab.selection = tab.selection.remap(&old, &new);
@@ -422,9 +517,20 @@ fn sort_by_folder_sizes(app: &AppRef) {
     rebuild_rows(app, index);
 }
 
-async fn sizes_done_loop(app: AppRef, mut rx: UnboundedReceiver<PathBuf>) {
-    while rx.next().await.is_some() {
-        sort_by_folder_sizes(&app);
+/// As subfolder sizes arrive: a selection holding folders shows its new
+/// total, and once all are known a Size sort puts them in order.
+async fn sizes_done_loop(app: AppRef, mut rx: UnboundedReceiver<(PathBuf, bool)>) {
+    while let Some((_, first)) = rx.next().await {
+        let mut done = first;
+        while let Ok((_, more)) = rx.try_recv() {
+            done |= more;
+        }
+        if done {
+            sort_by_folder_sizes(&app);
+        }
+        if selection_summary(&app.borrow()).folders > 0 {
+            publish_selection(&app);
+        }
     }
 }
 
@@ -463,6 +569,9 @@ pub fn load(app: &AppRef, index: usize, keep_selection: bool) {
         tab.loading = true;
         if !keep_selection {
             tab.selection.clear();
+            // A new place: what was typed to filter the last one goes.
+            tab.filter.clear();
+            tab.full = None;
         }
         (tab.generation, tab.id, tab.history.current.clone(), opts)
     };
@@ -479,7 +588,14 @@ pub fn load(app: &AppRef, index: usize, keep_selection: bool) {
 
     let (tx, mut rx) = futures_channel::mpsc::unbounded::<Listed>();
     let worker_location = location.clone();
+    // The bin as read ahead (bin.rs), when it has been: shown at once.
+    let bin = if location == Location::RecycleBin { app.borrow().bin.items() } else { None };
     std::thread::spawn(move || {
+        if let Some(items) = bin {
+            let started = Instant::now();
+            let _ = tx.unbounded_send(Listed::Done(Ok(recycle_listing(items.to_vec(), &opts, started))));
+            return;
+        }
         // A navigation into a huge folder shows its first rows while the
         // rest is read; a refresh keeps the rows on screen until it's done.
         let early_tx = tx.clone();
@@ -527,23 +643,28 @@ pub fn load(app: &AppRef, index: usize, keep_selection: bool) {
                     };
                     tab.rows = Value::List(Rc::from(rows));
                     tab.error = None;
+                    let count = listing.entries.len();
+                    tab.entries = listing.entries;
+                    tab.roots = listing.roots;
+                    tab.full = None;
+                    // Still filtering: only the rows that match show.
+                    if !tab.filter.is_empty() {
+                        show_filtered(tab);
+                    }
                     if let Some(name) = tab.pending_select.take() {
-                        match listing.entries.iter().position(|e| e.name.eq_ignore_ascii_case(&name)) {
+                        match tab.entries.iter().position(|e| e.name.eq_ignore_ascii_case(&name)) {
                             Some(i) => tab.selection.click(i, false, false),
                             None => tab.pending_select = Some(name), // not listed yet: next time
                         }
                     }
-                    let count = listing.entries.len();
-                    tab.entries = listing.entries;
-                    tab.roots = listing.roots;
                     // Icons for what is shown, at the size the view needs.
                     let keys: Vec<String> = listing.texts.into_iter().map(|t| t.icon).collect();
                     let size = icon_size(&tab.view);
                     let folder = location.folder().map(Path::to_path_buf);
                     match folder {
-                        Some(f) => a.icons.request_entries(&f, &a.tabs[index].entries, &keys, size),
+                        Some(f) => a.icons.request_entries(&f, a.tabs[index].all_entries(), &keys, size),
                         None => {
-                            for (root, key) in a.tabs[index].roots.iter().zip(&keys) {
+                            for (root, key) in a.tabs[index].all_roots().iter().zip(&keys) {
                                 a.icons.request(key, root, size);
                             }
                         }
@@ -718,7 +839,10 @@ fn recycle_listing(items: Vec<pane_shell::recycle::Recycled>, opts: &ListOptions
         let data = e.name.split_once('\u{1}').map(|(_, d)| d).unwrap_or_default();
         let Some(r) = by_data.get(data) else { continue };
         let shown = r.name();
-        let ext = e.extension();
+        // Its type from its own name (the entry's also holds the bin's path,
+        // whose "$Recycle.Bin" would read as an extension).
+        let plain = Entry { name: shown.clone(), ..e.clone() };
+        let ext = plain.extension();
         let hide_ext = !opts.show_extensions && !e.is_dir && !ext.is_empty() && shown.len() > ext.len() + 1;
         let local = pane_fs::date::local_time(r.deleted);
         let date_full = local.map(|t| pane_fs::date::absolute(&t)).unwrap_or_default();
@@ -736,7 +860,8 @@ fn recycle_listing(items: Vec<pane_shell::recycle::Recycled>, opts: &ListOptions
             recent: false,
             ext: if hide_ext { ext } else { String::new() },
             size: if r.is_dir && r.size == 0 { String::new() } else { pane_fs::format_size(r.size) },
-            icon: format!("p:{}", r.data.display()),
+            // By type, as in any folder (one icon per kind, not one per item).
+            icon: recycled_icon_key(&plain, &r.data),
             thumb: String::new(),
         });
         roots.push(r.data.clone());
@@ -744,7 +869,16 @@ fn recycle_listing(items: Vec<pane_shell::recycle::Recycled>, opts: &ListOptions
     Listing { entries, roots, texts, took: started.elapsed() }
 }
 
-/// The items selected in the Recycle Bin, read again from their records.
+/// A recycled item's icon key: by type, as in any folder (one icon per
+/// kind, not a shell call per item), but the item itself for types whose
+/// icon is its own (a program, a shortcut).
+fn recycled_icon_key(e: &Entry, data: &Path) -> String {
+    let key = crate::icons::key_for(e, Path::new(""));
+    if key.starts_with("f:") { format!("p:{}", data.display()) } else { key }
+}
+
+/// The items selected in the Recycle Bin, as last read (bin.rs), or read
+/// again from their records if the bin hasn't been yet.
 pub fn selected_recycled(app: &AppRef) -> Vec<pane_shell::recycle::Recycled> {
     let a = app.borrow();
     let tab = a.tab();
@@ -752,7 +886,10 @@ pub fn selected_recycled(app: &AppRef) -> Vec<pane_shell::recycle::Recycled> {
         return Vec::new();
     }
     let wanted: std::collections::HashSet<PathBuf> = tab.selected_paths().into_iter().collect();
-    pane_shell::recycle::list().into_iter().filter(|r| wanted.contains(&r.data)).collect()
+    match a.bin.items() {
+        Some(items) => items.iter().filter(|r| wanted.contains(&r.data)).cloned().collect(),
+        None => pane_shell::recycle::list().into_iter().filter(|r| wanted.contains(&r.data)).collect(),
+    }
 }
 
 /// A row's texts. `search`: the entry's name is a path below `dir`; the row
@@ -948,7 +1085,21 @@ pub fn up(app: &AppRef) {
     }
 }
 
+/// F5 or the Refresh button: the folder is read again, and its subfolders
+/// are counted and measured again too (nothing remembered is trusted).
 pub fn refresh(app: &AppRef) {
+    let i = app.borrow().active;
+    app.borrow_mut().tabs[i].fresh = true;
+    if app.borrow().tab().history.current == Location::RecycleBin {
+        crate::bin::read(app);
+    }
+    load(app, i, true);
+}
+
+/// Reads the active tab's place again, keeping what's selected (after an
+/// operation or a new sort). Sizes known stay, unless the watcher or the
+/// operation said they changed.
+pub fn reload(app: &AppRef) {
     let i = app.borrow().active;
     load(app, i, true);
 }
@@ -1212,7 +1363,7 @@ pub fn sort_by(app: &AppRef, key: SortKey) {
             tab.descending = matches!(key, SortKey::Modified | SortKey::Size);
         }
     }
-    refresh(app);
+    reload(app);
 }
 
 pub fn set_view(app: &AppRef, view: &str) {
@@ -1457,26 +1608,43 @@ fn ensure_watch(app: &AppRef) {
     if let Some(path) = wanted {
         let tx = a.watch_tx.clone();
         let sent = path.clone();
-        if let Ok(w) = pane_fs::watch(&path, move || {
-            let _ = tx.unbounded_send(sent.clone());
+        // The whole tree below, so a folder emptied or filled shows its new
+        // count and size; a network share only for the folder itself (a
+        // server's subtree can be huge, and some refuse it).
+        let subtree = !pane_shell::is_network_path(&path);
+        if let Ok(w) = pane_fs::watch_tree(&path, subtree, move |changes| {
+            let _ = tx.unbounded_send((sent.clone(), changes));
         }) {
             a.watcher = Some((path, w));
         }
     }
 }
 
-/// Re-lists the active folder when it changes on disk, at most every 250 ms.
-async fn watch_loop(app: AppRef, mut rx: UnboundedReceiver<PathBuf>) {
-    while let Some(path) = rx.next().await {
+/// Re-lists the active folder when its own items change on disk, and
+/// counts or measures again the subfolders whose insides changed, at most
+/// every 250 ms.
+async fn watch_loop(app: AppRef, mut rx: UnboundedReceiver<(PathBuf, pane_fs::Changes)>) {
+    while let Some((path, first)) = rx.next().await {
         zgx::timer::sleep(Duration::from_millis(250)).await;
-        // Drop the burst that came meanwhile (a copy of many files).
-        while rx.try_recv().is_ok() {}
+        // Gather the burst that came meanwhile (a copy of many files).
+        let mut changes = first;
+        while let Ok((p, more)) = rx.try_recv() {
+            if p == path {
+                changes.merge(more);
+            }
+        }
         let (is_active_folder, i) = {
             let a = app.borrow();
-            (a.tab().history.current == Location::Folder(path), a.active)
+            (a.tab().history.current == Location::Folder(path.clone()), a.active)
         };
-        if is_active_folder {
+        if !is_active_folder {
+            continue;
+        }
+        if changes.direct || changes.overflow {
             load(&app, i, true);
+        }
+        if !changes.counts.is_empty() || !changes.sizes.is_empty() || changes.overflow {
+            app.borrow().sizes.changed(&path, &changes.counts, &changes.sizes, changes.overflow);
         }
     }
 }
@@ -1499,6 +1667,8 @@ async fn places_loop(app: AppRef) {
             // mounts a moment after: wait, then read once.
             zgx::timer::sleep(Duration::from_millis(800)).await;
             while rx.try_recv().is_ok() {}
+            // A new drive may bring its own bin.
+            crate::bin::read(&app);
         }
     }
 }
@@ -1507,13 +1677,15 @@ async fn places_loop(app: AppRef) {
 pub fn refresh_places(app: &AppRef) {
     let (tx, rx) = futures_channel::oneshot::channel();
     std::thread::spawn(move || {
-        let _ = tx.send((pane_shell::known_folders(), pane_shell::drives(), pane_shell::recycle_bin_info()));
+        let _ = tx.send((pane_shell::known_folders(), pane_shell::drives()));
     });
     let app = app.clone();
     let tasks = app.borrow().tasks.clone();
     tasks.spawn(async move {
-        let Ok((known, drives, recycle)) = rx.await else { return };
+        let Ok((known, drives)) = rx.await else { return };
         let a = app.borrow();
+        // The bin's count from its own read (bin.rs): none shown until then.
+        let recycle = a.bin.totals();
         let s = &a.settings;
         let place = |label: &str, path: &Path, extra: Vec<(&str, Value)>| {
             let key = format!("p:{}", path.display());
@@ -1656,7 +1828,9 @@ fn publish_groups(a: &App) {
 /// Sizes of the active tab's subfolders, worked out in the background
 /// (sizes.rs): in folders on local drives, when the setting is on.
 fn request_sizes(app: &AppRef) {
-    let a = app.borrow();
+    let mut a = app.borrow_mut();
+    let i = a.active;
+    let fresh = std::mem::take(&mut a.tabs[i].fresh);
     let tab = a.tab();
     let folder = match &tab.history.current {
         Location::Folder(dir)
@@ -1672,9 +1846,10 @@ fn request_sizes(app: &AppRef) {
             return;
         }
     };
-    let names: Vec<String> = tab.entries.iter().filter(|e| e.is_dir).map(|e| e.name.clone()).collect();
-    let file_bytes = tab.entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
-    a.sizes.measure(folder, names, file_bytes);
+    let entries = tab.all_entries();
+    let names: Vec<String> = entries.iter().filter(|e| e.is_dir).map(|e| e.name.clone()).collect();
+    let file_bytes = entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
+    a.sizes.measure(folder, names, file_bytes, fresh);
 }
 
 fn publish_nav(app: &AppRef) {
@@ -1715,6 +1890,8 @@ fn publish_nav(app: &AppRef) {
                 _ => Value::Nil,
             },
         ),
+        // What filters the folder on screen (typed in the search box).
+        ("filter", if tab.filter.is_empty() { Value::Nil } else { Value::from(tab.filter.as_str()) }),
         ("this_pc", Value::from(matches!(location, Location::ThisPc))),
         ("overview", Value::from(matches!(location, Location::Overview))),
         ("recycle", Value::from(matches!(location, Location::RecycleBin))),
@@ -1738,7 +1915,7 @@ fn publish_selection(app: &AppRef) {
         .map(|e| (Rc::from(e.name.as_str()), Value::from(true)))
         .collect();
     let focus = tab.selection.focus().map_or(0.0, |f| (f + 1) as f64);
-    let summary = selection_summary(tab);
+    let summary = selection_summary(&a);
     a.out.sel.set(Value::record([
         ("ids", Value::record(ids)),
         ("count", Value::from(tab.selection.len() as f64)),
@@ -1747,24 +1924,37 @@ fn publish_selection(app: &AppRef) {
         ("folders", Value::from(summary.folders as f64)),
         ("size", summary.size.map_or(Value::from(""), |b| Value::from(pane_fs::format_size(b).as_str()))),
     ]));
-    a.out.status.set(status_value(tab));
+    a.out.status.set(status_value(&a));
     drop(a);
     update_preview(app);
     refresh_clipboard(app);
 }
 
-/// How many files and folders are selected, and the files' total size
-/// (in a folder, when any files are selected).
+/// How many files and folders are selected, and their total size (in a
+/// folder: the files', with the folders' once every one is measured).
 struct SelectionSummary {
     files: usize,
     folders: usize,
     size: Option<u64>,
 }
 
-fn selection_summary(tab: &Tab) -> SelectionSummary {
+fn selection_summary(a: &App) -> SelectionSummary {
+    let tab = a.tab();
     let selected: Vec<&Entry> = tab.selection.indices().filter_map(|i| tab.entries.get(i)).collect();
     let files: Vec<&&Entry> = selected.iter().filter(|e| !e.is_dir).collect();
-    let size = (!files.is_empty() && tab.history.current.folder().is_some()).then(|| files.iter().map(|e| e.size).sum());
+    let file_bytes: u64 = files.iter().map(|e| e.size).sum();
+    let size = match &tab.history.current {
+        Location::Folder(dir) => {
+            let folder_bytes: Option<u64> =
+                selected.iter().filter(|e| e.is_dir).map(|e| a.sizes.bytes_of(dir, &e.name)).sum();
+            match folder_bytes {
+                Some(b) if !selected.is_empty() => Some(file_bytes + b),
+                // A folder not measured yet: the files alone, as before.
+                _ => (!files.is_empty()).then_some(file_bytes),
+            }
+        }
+        _ => None,
+    };
     SelectionSummary { files: files.len(), folders: selected.len() - files.len(), size }
 }
 
@@ -1840,12 +2030,15 @@ fn preview_item(tab: &Tab, i: usize) -> Option<preview::Item> {
 
 /// The footer's selection cell: `{ items, selected, size }` ("14 items",
 /// "3 selected", "13 KB"; "" when not shown).
-fn status_value(tab: &Tab) -> Value {
+fn status_value(a: &App) -> Value {
+    let tab = a.tab();
     let n = tab.entries.len();
     let items = match (&tab.history.current, tab.loading) {
         (Location::Search { .. }, true) => format!("Searching… {n} found"),
         (Location::Search { .. }, false) if n == 1 => "1 result".to_string(),
         (Location::Search { .. }, false) => format!("{n} results"),
+        // Filtered: how many of the whole listing show.
+        _ if tab.full.is_some() => format!("{n} of {} items", tab.all_entries().len()),
         _ if n == 1 => "1 item".to_string(),
         _ => format!("{n} items"),
     };
@@ -1853,7 +2046,7 @@ fn status_value(tab: &Tab) -> Value {
     let (selected_text, size) = if selected == 0 {
         (String::new(), String::new())
     } else {
-        (format!("{selected} selected"), selection_summary(tab).size.map(pane_fs::format_size).unwrap_or_default())
+        (format!("{selected} selected"), selection_summary(a).size.map(pane_fs::format_size).unwrap_or_default())
     };
     Value::record([
         ("items", Value::from(items.as_str())),
@@ -1957,6 +2150,26 @@ pub fn search(app: &AppRef, query: &str) {
         return;
     }
     navigate(app, Location::Search { root, query: query.to_string() });
+}
+
+/// What's typed in the search box, as it's typed: the folder (or the
+/// Recycle Bin) on screen shows only the items whose names hold it. Enter
+/// then searches the subfolders too (`search`).
+pub fn filter(app: &AppRef, text: &str) {
+    {
+        let mut a = app.borrow_mut();
+        let tab = a.tab_mut();
+        if !matches!(tab.history.current, Location::Folder(_) | Location::RecycleBin) || tab.filter == text {
+            return;
+        }
+        tab.filter = text.to_string();
+        if tab.loading {
+            // The listing in flight is filtered as it lands.
+            return;
+        }
+        show_filtered(tab);
+    }
+    publish_rows(app);
 }
 
 /// Runs tab `index`'s search, streaming matches into it as they're found.
@@ -2093,5 +2306,54 @@ mod tests {
         const GB: u64 = 1 << 30;
         assert_eq!(used_of(352 * GB, 476 * GB), "352 of 476 GB used");
         assert_eq!(used_of(820 << 20, 3 * GB / 2), "820 MB of 1.5 GB used");
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    fn entry(name: &str) -> Entry {
+        Entry { name: name.into(), is_dir: false, size: 0, modified: 0, hidden: false, system: false }
+    }
+
+    #[test]
+    fn matches_every_word_in_any_case() {
+        assert!(filter_matches("Annual Report 2026.pdf", "report"));
+        assert!(filter_matches("Annual Report 2026.pdf", "2026 annual"));
+        assert!(!filter_matches("Annual Report 2026.pdf", "report 2025"));
+        assert!(filter_matches("photo.JPG", "*.jpg"));
+        assert!(!filter_matches("photo.png", "*.jpg"));
+        // A search result: its own name, not the folders above it.
+        assert!(!filter_matches(r"work\notes.txt", "work"));
+        // A recycled item: the name it had, not the bin's path.
+        assert!(!filter_matches("notes.txt\u{1}C:\\$Recycle.Bin\\S-1\\$RAB.txt", "recycle"));
+        assert!(filter_matches("notes.txt\u{1}C:\\$Recycle.Bin\\S-1\\$RAB.txt", "notes"));
+    }
+
+    #[test]
+    fn a_filter_shows_part_and_gives_back_the_whole() {
+        let mut tab = Tab::new(1, Location::Folder(PathBuf::from(r"C:\x")), "details");
+        tab.entries = ["apple.txt", "banana.txt", "cherry.txt"].map(entry).to_vec();
+        tab.rows = Value::List(Rc::from(["a", "b", "c"].map(Value::from).to_vec()));
+        tab.selection.click(1, false, false); // banana
+
+        tab.filter = "an".into();
+        show_filtered(&mut tab);
+        let names: Vec<&str> = tab.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["banana.txt"]);
+        assert_eq!(tab.all_entries().len(), 3);
+        assert_eq!(tab.selection.indices().collect::<Vec<_>>(), [0], "banana stays selected");
+
+        tab.filter = "zzz".into();
+        show_filtered(&mut tab);
+        assert!(tab.entries.is_empty());
+
+        tab.filter.clear();
+        show_filtered(&mut tab);
+        assert_eq!(tab.entries.len(), 3);
+        assert!(tab.full.is_none());
+        let Value::List(rows) = &tab.rows else { panic!() };
+        assert_eq!(rows.len(), 3);
     }
 }

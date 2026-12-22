@@ -1632,6 +1632,13 @@ local function empty_or_error(): Node
 				if state.rows:len() > 0 then
 					return ""
 				end
+				-- Filtered by what's typed in the search box, and nothing left.
+				local typed = state.search_text:get()
+				if typed ~= "" and n and not n.search then
+					return if n.recycle
+						then `Nothing in the Recycle Bin matches “{typed}”.`
+						else `Nothing here matches “{typed}”. Press Enter to search the subfolders too.`
+				end
 				if n and n.recycle then
 					return "The Recycle Bin is empty."
 				end

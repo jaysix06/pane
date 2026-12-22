@@ -185,13 +185,22 @@ local function address_input(): Node
 	}
 end
 
--- Search this folder and its subfolders (Ctrl+F): Enter searches, Escape
--- clears and goes back to the folder.
+-- Typing filters the folder (or the Recycle Bin) on screen at once; Enter
+-- searches its subfolders too. Escape or × clears either.
+local function clear_search()
+	state.search_text:set("")
+	ui.invoke("filter", "")
+	local n = state.nav:peek()
+	if n and n.search then
+		ui.invoke("search", "")
+	end
+end
+
 local function search_box(): Node
-	-- Show the query of the results on screen; empty in a folder.
+	-- Show the query of the results on screen, or what filters the folder.
 	ui.effect(function()
 		local n = state.nav:get()
-		state.search_text:set(if n and n.search then n.search else "")
+		state.search_text:set(if n and n.search then n.search elseif n and n.filter then n.filter else "")
 	end)
 	local focused = ui.state("search_focused", false)
 	return ui.row {
@@ -213,12 +222,21 @@ local function search_box(): Node
 		icons.icon("search", 14),
 		ui.input {
 			ref = state.search_ref,
-			value = state.search_text,
-			label = "Search this folder",
+			value = function()
+				return state.search_text:get()
+			end,
+			on_change = function(text: string)
+				state.search_text:set(text)
+				ui.invoke("filter", text)
+			end,
+			label = "Filter this folder, Enter to search its subfolders",
 			placeholder = function()
 				local n = state.nav:get()
+				if n and n.recycle then
+					return "Filter the Recycle Bin"
+				end
 				if n and n.crumbs and #n.crumbs > 0 and not n.search then
-					return `Search {n.crumbs[#n.crumbs].label} and subfolders`
+					return `Filter {n.crumbs[#n.crumbs].label} · Enter: subfolders`
 				end
 				return "Search"
 			end,
@@ -244,11 +262,7 @@ local function search_box(): Node
 					ui.invoke("search", state.search_text:peek())
 					return true
 				elseif e.key == "Escape" then
-					state.search_text:set("")
-					local n = state.nav:peek()
-					if n and n.search then
-						ui.invoke("search", "")
-					end
+					clear_search()
 					return true
 				end
 				return false
@@ -258,13 +272,7 @@ local function search_box(): Node
 			return state.search_text:get() ~= ""
 		end, ui.button {
 			label = "Clear search",
-			on_click = function()
-				state.search_text:set("")
-				local n = state.nav:peek()
-				if n and n.search then
-					ui.invoke("search", "")
-				end
-			end,
+			on_click = clear_search,
 			w = 24,
 			h = 24,
 			p = 0,

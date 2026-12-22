@@ -38,49 +38,94 @@ pub struct Storage {
     drives: Vec<pane_shell::Drive>,
     /// A message for a toast, and when (so the same one shows once).
     error_toast: Option<(String, u64)>,
+    /// Whether the helper service is installed (scans are instant), and
+    /// whether it ships beside Pane to install: read once, off the window's
+    /// thread, and again after it's installed or removed.
+    instant: bool,
+    can_install: bool,
+    /// The drives and saved scans are in (nothing is published before).
+    ready: bool,
 }
 
 impl Storage {
     pub fn start(host: &ScriptHost, tasks: &TaskSpawner) -> StorageRef {
-        let drives: Vec<_> = pane_shell::drives().into_iter().filter(|d| d.total > 0).collect();
-        let mut results = HashMap::new();
-        for d in &drives {
-            let v = volume_of(&d.root);
-            if let Some(r) = pane_scan::cache::load(&v) {
-                results.insert(v, r);
-            }
-        }
-        let selected = drives
-            .iter()
-            .map(|d| volume_of(&d.root))
-            .find(|v| v == "C:")
-            .or_else(|| drives.first().map(|d| volume_of(&d.root)))
-            .unwrap_or_else(|| "C:".into());
         let storage = Rc::new(RefCell::new(Storage {
             out: host.shared("storage", Value::Nil),
             tasks: tasks.clone(),
-            selected: selected.clone(),
-            results,
+            selected: "C:".into(),
+            results: HashMap::new(),
             scanning: None,
             progress: None,
             cancel: Arc::new(AtomicBool::new(false)),
             drill: None,
             error: None,
-            drives,
+            drives: Vec::new(),
             error_toast: None,
+            instant: false,
+            can_install: false,
+            ready: false,
         }));
-        publish(&storage);
-        // First run, or a stale result with instant scans: scan now.
-        let needs = {
-            let s = storage.borrow();
-            match s.results.get(&selected) {
-                None => true,
-                Some(r) => crate::service::available() && pane_scan::model::now_secs() - r.scanned_at > STALE_SECS,
+        // The drives, the saved scans and whether the service is there are
+        // read off the window's thread: each can take a while (a drive
+        // waking up, a large saved scan, the service manager), and the
+        // window shows meanwhile. Nothing is published until they're in.
+        let (tx, rx) = futures_channel::oneshot::channel();
+        let spawned = std::thread::Builder::new().name("pane-storage".into()).spawn(move || {
+            let drives: Vec<_> = pane_shell::drives().into_iter().filter(|d| d.total > 0).collect();
+            let mut results = HashMap::new();
+            for d in &drives {
+                let v = volume_of(&d.root);
+                if let Some(r) = pane_scan::cache::load(&v) {
+                    results.insert(v, r);
+                }
             }
-        };
-        if needs {
-            scan(&storage, &selected);
+            let instant = crate::service::available();
+            let can_install = crate::service::service_exe().is_some();
+            let _ = tx.send((drives, results, instant, can_install));
+        });
+        if spawned.is_err() {
+            return storage;
         }
+        let storage2 = storage.clone();
+        tasks.spawn(async move {
+            let Ok((drives, results, instant, can_install)) = rx.await else { return };
+            let selected = {
+                let mut s = storage2.borrow_mut();
+                let selected = drives
+                    .iter()
+                    .map(|d| volume_of(&d.root))
+                    .find(|v| v == "C:")
+                    .or_else(|| drives.first().map(|d| volume_of(&d.root)))
+                    .unwrap_or_else(|| "C:".into());
+                s.selected = selected.clone();
+                // A drive picked or scanned meanwhile keeps what it got.
+                for (v, r) in results {
+                    s.results.entry(v).or_insert(r);
+                }
+                s.drives = drives;
+                s.instant = instant;
+                s.can_install = can_install;
+                s.ready = true;
+                selected
+            };
+            publish(&storage2);
+            // First run, or a stale result with instant scans: scan, once the
+            // window and its first folder have had a moment to themselves.
+            let needs = {
+                let s = storage2.borrow();
+                s.scanning.is_none()
+                    && match s.results.get(&selected) {
+                        None => true,
+                        Some(r) => s.instant && pane_scan::model::now_secs() - r.scanned_at > STALE_SECS,
+                    }
+            };
+            if needs {
+                zgx::timer::sleep(std::time::Duration::from_secs(2)).await;
+                if storage2.borrow().scanning.is_none() {
+                    scan(&storage2, &selected);
+                }
+            }
+        });
         storage
     }
 }
@@ -215,6 +260,7 @@ pub fn set_instant(storage: &StorageRef, install: bool) {
     tasks.spawn(async move {
         match rx.await {
             Ok(Ok(0)) => {
+                storage2.borrow_mut().instant = install;
                 toast(
                     &storage2,
                     if install { "Instant scan is on." } else { "Instant scan is off; Pane will walk folders instead." },
@@ -255,6 +301,9 @@ pub fn cleanup_target(storage: &StorageRef, id: &str) -> Option<String> {
 
 pub fn publish(storage: &StorageRef) {
     let s = storage.borrow();
+    if !s.ready {
+        return;
+    }
     let selected = s.selected.clone();
     let result = s.results.get(&selected);
     let scanning = s.scanning.as_deref() == Some(selected.as_str());
@@ -383,8 +432,8 @@ pub fn publish(storage: &StorageRef) {
         ("cleanup", Value::List(Rc::from(cleanup))),
         ("drill", drill),
         ("drives", Value::List(Rc::from(drives))),
-        ("instant", Value::from(crate::service::available())),
-        ("can_install", Value::from(crate::service::service_exe().is_some())),
+        ("instant", Value::from(s.instant)),
+        ("can_install", Value::from(s.can_install)),
         ("toast", match &s.error_toast {
             Some((m, at)) => Value::record([("message", Value::from(m.as_str())), ("at", Value::from(*at as f64))]),
             None => Value::Nil,

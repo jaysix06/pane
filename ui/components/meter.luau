@@ -188,6 +188,8 @@ function M.meter(props: { [string]: any }): Node
 	local gap = props.gap or 3
 	local el_ref = ui.ref()
 	local scan_anim: any = nil
+	-- The bands and glow last animated to.
+	local last: { number }? = nil
 	-- Only a change of these restarts an animation (progress arrives every
 	-- 100 ms with the same flags).
 	local scanning = ui.computed(function()
@@ -210,6 +212,29 @@ function M.meter(props: { [string]: any }): Node
 			then 1.1 / math.floor((width + gap) / (dot + gap))
 			else 0.02
 		local b = M.boundaries(props.data(), min_share)
+		local glow = props.glow and props.glow() or 0.7
+		-- The highlighted category is an index, not an amount: it switches
+		-- at once (easing it would pass through the categories between, or
+		-- through "none", and the highlight would flicker or vanish).
+		anime.utils.set(el, { shaderParam12 = props.highlight and props.highlight() or 0 })
+		-- The same bands and glow as last time: nothing to animate (drives
+		-- are read every minute, and the sidebar's meters again on every
+		-- navigation, mostly unchanged).
+		local target = table.clone(b)
+		target[12] = glow
+		if last then
+			local same = true
+			for i = 1, 12 do
+				if math.abs((last[i] or 0) - (target[i] or 0)) > 1e-6 then
+					same = false
+					break
+				end
+			end
+			if same then
+				return
+			end
+		end
+		last = target
 		local params: { [string]: any } = {
 			duration = duration,
 			ease = "out(4)",
@@ -217,12 +242,8 @@ function M.meter(props: { [string]: any }): Node
 		for i = 1, 11 do
 			params[`shaderParam{i - 1}`] = b[i]
 		end
-		params.shaderParam13 = props.glow and props.glow() or 0.7
+		params.shaderParam13 = glow
 		anime.animate(el, params)
-		-- The highlighted category is an index, not an amount: it switches
-		-- at once (easing it would pass through the categories between, or
-		-- through "none", and the highlight would flicker or vanish).
-		anime.utils.set(el, { shaderParam12 = props.highlight and props.highlight() or 0 })
 	end
 
 	-- Data or highlight changed: ease the bands to their new places.

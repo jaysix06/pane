@@ -11,8 +11,9 @@ pub mod zip;
 pub use list::{list_dir, list_dir_early};
 pub use size::{FolderSize, background_priority, folder_size, item_count};
 pub use sort::{SortKey, SortOptions, natural_cmp, sort_entries, sort_entries_by_size};
+pub use watch::{Changes, parse_notifications};
 #[cfg(windows)]
-pub use watch::{Watcher, watch};
+pub use watch::{Watcher, watch, watch_tree};
 
 /// One item in a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]

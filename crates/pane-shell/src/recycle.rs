@@ -64,35 +64,77 @@ pub fn parse_info(bytes: &[u8]) -> Option<(PathBuf, u64, u64)> {
 }
 
 /// The items in one bin folder (`X:\$Recycle.Bin\<SID>`): every `$I` with
-/// its `$R` still there.
+/// its `$R` still there. The folder is read once (what each `$R` is comes
+/// with the listing, not a look at each), then each record is read.
 pub fn list_folder(bin: &Path) -> Vec<Recycled> {
     let Ok(dir) = std::fs::read_dir(bin) else { return Vec::new() };
-    let mut out = Vec::new();
+    let mut records: Vec<(String, PathBuf)> = Vec::new();
+    let mut data: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
     for entry in dir.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(id) = name.strip_prefix("$I") else { continue };
-        let Ok(bytes) = std::fs::read(entry.path()) else { continue };
-        let Some((original, size, deleted)) = parse_info(&bytes) else { continue };
-        let data = bin.join(format!("$R{id}"));
-        let Ok(meta) = std::fs::symlink_metadata(&data) else { continue };
-        out.push(Recycled { data, info: entry.path(), original, is_dir: meta.is_dir(), size, deleted });
+        if let Some(id) = name.strip_prefix("$I") {
+            records.push((id.to_string(), entry.path()));
+        } else if let Some(id) = name.strip_prefix("$R") {
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            data.insert(id.to_string(), is_dir);
+        }
     }
-    out
+    records
+        .into_iter()
+        .filter_map(|(id, info)| {
+            let &is_dir = data.get(&id)?;
+            let bytes = std::fs::read(&info).ok()?;
+            let (original, size, deleted) = parse_info(&bytes)?;
+            Some(Recycled { data: bin.join(format!("$R{id}")), info, original, is_dir, size, deleted })
+        })
+        .collect()
 }
 
-/// The bin folders of this user on every drive that has one.
+/// The bin folders of this user on every local drive that has one. Only
+/// fixed and removable drives are looked at, by letter and kind alone:
+/// asking every drive for its name and free space (a sleeping disc drive,
+/// a network drive whose server is gone) can take seconds, and their
+/// deletions don't go to a bin anyway.
 pub fn bin_folders() -> Vec<PathBuf> {
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    use windows::core::PCWSTR;
     let Some(sid) = user_sid() else { return Vec::new() };
-    crate::drives()
-        .iter()
-        .map(|d| d.root.join("$Recycle.Bin").join(&sid))
+    // SAFETY: no arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26u8)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| format!("{}:\\", (b'A' + i) as char))
+        .filter(|root| {
+            let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+            // SAFETY: `wide` is NUL-terminated and outlives the call.
+            matches!(unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) }, 2 | 3)
+        })
+        .map(|root| PathBuf::from(root).join("$Recycle.Bin").join(&sid))
         .filter(|p| p.is_dir())
         .collect()
 }
 
-/// Everything in this user's Recycle Bin, on every drive.
+/// Everything in this user's Recycle Bin, on every drive: the drives'
+/// bins read side by side.
 pub fn list() -> Vec<Recycled> {
-    bin_folders().iter().flat_map(|b| list_folder(b)).collect()
+    list_in(&bin_folders())
+}
+
+/// Everything in the bin folders `bins`, read side by side.
+pub fn list_in(bins: &[PathBuf]) -> Vec<Recycled> {
+    if bins.len() < 2 {
+        return bins.iter().flat_map(|b| list_folder(b)).collect();
+    }
+    std::thread::scope(|s| {
+        let readers: Vec<_> = bins.iter().map(|b| s.spawn(move || list_folder(b))).collect();
+        readers.into_iter().flat_map(|r| r.join().unwrap_or_default()).collect()
+    })
+}
+
+/// The bin's item count and total size, from `items` (as Explorer's
+/// Recycle Bin shows: each item's recorded size).
+pub fn totals(items: &[Recycled]) -> (u64, u64) {
+    (items.len() as u64, items.iter().map(|i| i.size).sum())
 }
 
 /// Where restoring `item` puts it: where it was, or "name (2)" beside it

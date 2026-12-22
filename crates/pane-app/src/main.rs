@@ -5,6 +5,7 @@
 
 mod about;
 mod app;
+mod bin;
 mod icons;
 mod nav;
 mod ops;
@@ -230,6 +231,7 @@ fn register_actions(host: &ScriptHost, app: &AppRef, window: zgx_desktop::Window
             app::search(a, q);
         }
     });
+    on("filter", |a, arg| app::filter(a, str_arg(arg).unwrap_or("")));
     on("jump", |a, arg| {
         if let Some(s) = str_arg(arg) {
             app::jump(a, s);
@@ -457,7 +459,7 @@ fn register_ops_actions(host: &ScriptHost, app: &AppRef, ops: &ops::OpsRef) {
                         ops::request_rename(o, &name.to_string_lossy());
                     }
                 }
-                Ok(pane_shell::MenuOutcome::Invoked(_)) if matches!(folder, Location::Folder(_)) => app::refresh(a),
+                Ok(pane_shell::MenuOutcome::Invoked(_)) if matches!(folder, Location::Folder(_)) => app::reload(a),
                 Ok(_) => {}
                 Err(e) => a.borrow().toast(&format!("The menu couldn't open: {e}")),
             }
@@ -475,7 +477,7 @@ fn register_ops_actions(host: &ScriptHost, app: &AppRef, ops: &ops::OpsRef) {
                 _ => return,
             };
             match pane_shell::show_background_menu(pane_shell::active_window(), &folder) {
-                Ok(pane_shell::MenuOutcome::Invoked(_)) => app::refresh(a),
+                Ok(pane_shell::MenuOutcome::Invoked(_)) => app::reload(a),
                 Ok(_) => {}
                 Err(e) => a.borrow().toast(&format!("The menu couldn't open: {e}")),
             }
@@ -547,8 +549,9 @@ fn register_storage_actions(host: &ScriptHost, app: &AppRef, storage: &storage::
     on("empty_recycle_bin", |a, s, _| {
         if pane_shell::empty_recycle_bin(pane_shell::active_window()) {
             storage::recycle_bin_emptied(s);
+            crate::bin::read(a);
             app::refresh_places(a);
-            app::refresh(a);
+            app::reload(a);
         }
     });
 }
