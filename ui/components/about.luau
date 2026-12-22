@@ -6,6 +6,7 @@
 local state = require("../state")
 local icons = require("./icons")
 local update_modal = require("./update_modal")
+local whats_new = require("./whats_new")
 local licenses = require("../licenses")
 
 local M = {}
@@ -294,6 +295,10 @@ local function body(): Node
 		ui.row {
 			gap = 8,
 			items = "center",
+			button("What's new", "sparkle", function()
+				M.open:set(false)
+				whats_new.history()
+			end),
 			button("Copy version info", "copy", function()
 				ui.clipboard.write(version_info())
 				copied:set(true)

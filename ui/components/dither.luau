@@ -193,7 +193,8 @@ function M.swatch(index: number, w: number?, h: number?): Node
 end
 
 -- The field -----------------------------------------------------------------
--- Slow clouds of blocks, fading downwards. params[1]: strength, time.
+-- Slow clouds of blocks, fading downwards. params[1]: strength, time,
+-- how much denser.
 
 local clouds = ui.shader(M.WGSL .. [[
 fn fill(input: FillInput) -> vec4<f32> {
@@ -204,13 +205,13 @@ fn fill(input: FillInput) -> vec4<f32> {
 	let p = cell * 0.045;
 	let n = sin(p.x + t) + sin(p.y * 1.7 - t * 0.7) + sin((p.x + p.y) * 0.8 + t * 0.5) + sin(length(p - vec2<f32>(6.0, 1.0)) * 1.3 - t);
 	let fade = 1.0 - clamp(input.p.y / max(input.size.y, 1.0), 0.0, 1.0);
-	let level = clamp(n * 0.2 + 0.25, 0.0, 1.0) * fade;
+	let level = clamp(n * 0.2 + 0.25 + input.params[1].z, 0.0, 1.0) * fade;
 	return vec4<f32>(input.params[0].rgb, select(0.0, input.params[1].x, bayer(cell) < level));
 }]])
 
 -- Behind a page's heading. It drifts, at 12 frames a second, only while
 -- the window is in front.
-function M.field(h: number): Node
+function M.field(h: number, strength: number?, denser: number?): Node
 	local el: any = nil
 	local drift: any = nil
 	local function follow(): ()
@@ -238,7 +239,7 @@ function M.field(h: number): Node
 		pointer_events = "none",
 		aria_hidden = true,
 		bg_shader = clouds,
-		shader_params = { "$text.primary", { 0.3, 0, 0, 0 } },
+		shader_params = { "$text.primary", { strength or 0.3, 0, denser or 0, 0 } },
 		on_mount = function(e)
 			el = e
 			ui.effect(follow)

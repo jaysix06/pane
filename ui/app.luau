@@ -20,6 +20,7 @@ local about = require("./components/about")
 local meter = require("./components/meter")
 local icons = require("./components/icons")
 local toast = require("./components/toast")
+local whats_new = require("./components/whats_new")
 
 -- Black or white as Settings say (theme.luau), and icons that move only if
 -- motion is on.
@@ -300,5 +301,6 @@ return ui.column {
 	confirm.dialog(),
 	update_modal.dialog(),
 	about.dialog(),
+	whats_new.dialog(),
 	toast.host(),
 }

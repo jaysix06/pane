@@ -321,6 +321,7 @@ impl App {
             clip_seq: 0,
             home,
         }));
+        crate::changelog::start(host, &app, note == LoadNote::Fresh);
         if let LoadNote::Recovered(backup) = note {
             app.borrow().toast(&format!(
                 "Your settings file couldn't be read, so defaults are in use. The old file was kept as {}.",
@@ -1479,7 +1480,10 @@ pub fn set_setting(app: &AppRef, key: &str, value: serde_json::Value) {
 
 pub fn reset_settings(app: &AppRef, keys: &[&str]) {
     if keys.is_empty() {
-        app.borrow_mut().settings = Settings::default();
+        let mut a = app.borrow_mut();
+        // Not a preference: what's new shouldn't show again.
+        let seen_version = std::mem::take(&mut a.settings.seen_version);
+        a.settings = Settings { seen_version, ..Settings::default() };
     } else {
         app.borrow_mut().settings.reset_fields(keys);
     }
@@ -1591,7 +1595,8 @@ pub fn export_settings(app: &AppRef, path: &Path) {
 pub fn import_settings(app: &AppRef, path: &Path) {
     let loaded = std::fs::read_to_string(path).ok().and_then(|t| Settings::from_text(&t));
     match loaded {
-        Some(s) => {
+        Some(mut s) => {
+            s.seen_version = app.borrow().settings.seen_version.clone();
             app.borrow_mut().settings = s;
             settings_changed(app, &[]);
             app.borrow().toast("Settings imported.");

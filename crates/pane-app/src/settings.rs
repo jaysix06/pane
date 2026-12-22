@@ -98,6 +98,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// A version the person said "Later" to: not offered again.
     pub dismissed_update: String,
+    /// The version last run, so an update can say what's new (changelog.rs).
+    pub seen_version: String,
 }
 
 impl Default for Settings {
@@ -148,6 +150,7 @@ impl Default for Settings {
             thumbnail_threads: 2,
             check_updates: true,
             dismissed_update: String::new(),
+            seen_version: String::new(),
         }
     }
 }

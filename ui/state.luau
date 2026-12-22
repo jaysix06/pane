@@ -99,6 +99,8 @@ M.preview = ui.shared("preview", nil :: any)
 
 -- A newer release on GitHub: { version, current, name, url, notes }, or nil.
 M.update = ui.shared("update", nil :: any)
+-- What changed in each version (crates/pane-app/src/changelog.rs).
+M.changelog = ui.shared("changelog", nil :: any)
 -- The last update check: "checking", "current", "available" or "error".
 M.update_check = ui.shared("update_check", nil :: string?)
 -- The About dialog (crates/pane-app/src/about.rs): version, windows,

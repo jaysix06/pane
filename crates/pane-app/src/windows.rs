@@ -11,6 +11,14 @@ use std::time::Duration;
 use zgx_desktop::{WindowContext, WindowHandle, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
+/// `dress`, once a window being made is there to dress.
+pub async fn dress_when_made(dress: impl Fn()) {
+    for ms in [0, 60, 400, 1500] {
+        zgx::timer::sleep(Duration::from_millis(ms)).await;
+        dress();
+    }
+}
+
 /// Opens and closes `host`'s windows as their states say. Keep the returned
 /// effect alive for as long as the app runs.
 /// `dress` gives the windows Pane's look, as each comes to the front.
@@ -47,13 +55,7 @@ pub fn follow(host: &ScriptHost, cx: &WindowContext, dress: impl Fn() + Clone + 
                 let handle = factory.open(options, move |wcx| {
                     // This runs before the window is made: dress it once it is,
                     // and each time it comes to the front.
-                    let first = dress.clone();
-                    wcx.tasks.spawn(async move {
-                        for ms in [0, 60, 400] {
-                            zgx::timer::sleep(Duration::from_millis(ms)).await;
-                            first();
-                        }
-                    });
+                    wcx.tasks.spawn(dress_when_made(dress.clone()));
                     let active = wcx.ui.observe_window_active();
                     let dressed = wcx.ui.runtime.effect(move || {
                         if active.get() {

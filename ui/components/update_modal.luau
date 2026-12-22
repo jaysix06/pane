@@ -5,6 +5,7 @@ local state = require("../state")
 local theme = require("../theme")
 local icons = require("./icons")
 local meter = require("./meter")
+local whats_new = require("./whats_new")
 
 local M = {}
 
@@ -163,11 +164,15 @@ local function ready(): Node
 			local notes = u().notes or ""
 			return if notes ~= "" then notes else "Downloaded and checked. Pane will close, update, and open again."
 		end),
-		progress_bar(),
 		ui.row {
 			w_full = true,
 			gap = 8,
 			justify = "end",
+			secondary("What's new", function()
+				M.open:set(false)
+				whats_new.offer()
+			end),
+			ui.div { grow = 1 },
 			secondary("Update later", function()
 				M.open:set(false)
 			end),

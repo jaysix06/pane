@@ -9,6 +9,7 @@ local icons = require("./icons")
 local dither = require("./dither")
 local meter = require("./meter")
 local update_modal = require("./update_modal")
+local whats_new = require("./whats_new")
 local about = require("./about")
 local shortcuts = require("../shortcuts")
 
@@ -321,24 +322,26 @@ local function places_field(name: string): () -> { state.Place }
 	end
 end
 
--- The update card: anchored at the sidebar's foot inverted
--- while a newer release is out. It follows the update's phase: available
--- ("Get the update" downloads it and shows the dialog), downloading (its
--- progress; click to see the dialog), ready ("Update now"), or failed.
--- Rust: crates/pane-app/src/updates.rs.
-local function card_button(label: string, icon: string, on_click: () -> ()): Node
+-- The update banner, at the sidebar's foot while a newer release is out: a
+-- heading over drifting dither, what's new in it, and the next step. It
+-- follows the update's phase: available ("Get the update" downloads it and
+-- shows the dialog), downloading (its progress), ready ("Update now"), or
+-- failed. Rust: crates/pane-app/src/updates.rs.
+local function banner_button(label: string, icon: string, on_click: () -> ()): Node
+	local glyph, alive = icons.live(icon, 16)
 	return ui.button {
 		label = label,
 		on_click = on_click,
+		on_hover = alive,
 		w_full = true,
 		h = 30,
-		gap = 6,
-		bg = "$accent.text",
-		color = "$accent",
-		hover = { opacity = 0.8 },
+		gap = 8,
+		bg = "$accent",
+		color = "$accent.text",
+		hover = { bg = "$accent.hover" },
 		items = "center",
 		justify = "center",
-		icons.icon(icon, 16),
+		glyph,
 		ui.text { label, weight = 600, text_size = 12.5 },
 	}
 end
@@ -350,9 +353,14 @@ local function update_card(): Node
 	local function phase(): string
 		return u().phase or "available"
 	end
+	local function is(p: string): () -> boolean
+		return function()
+			return phase() == p
+		end
+	end
 	local titles = {
 		available = "Update available",
-		downloading = "Downloading update",
+		downloading = "Downloading",
 		ready = "Update ready",
 		error = "Update failed",
 	}
@@ -362,103 +370,123 @@ local function update_card(): Node
 		end,
 		ui.column {
 			w_full = true,
-			p = 12,
-			gap = 10,
-			bg = "$accent",
-			color = "$accent.text",
+			relative = true,
+			bg = "$surface.base",
+			border = 1,
+			border_color = "$border.strong",
 			role = "status",
 			label = function()
 				return `{titles[phase()] or ""}: Pane {u().version or ""}`
 			end,
-			on_mount = function(el)
-				if theme.motion(state.setting)() then
-					anime.animate(el, { opacity = { 0, 1 }, translateY = { 12, 0 }, duration = 420, ease = "out(4)" })
-				end
-			end,
-			ui.row {
+			-- The heading, over the dither.
+			ui.column {
 				w_full = true,
-				gap = 8,
-				items = "center",
-				ui.switch(phase, {
-					available = icons.icon("sparkle", 16, "$accent.text"),
-					downloading = icons.icon("download", 16, "$accent.text"),
-					ready = icons.icon("check", 16, "$accent.text"),
-					error = icons.icon("warning", 16, "$accent.text"),
-				}),
+				relative = true,
+				h = 72,
+				px = 12,
+				pb = 8,
+				justify = "end",
+				items = "start",
+				dither.field(72, 0.75, 0.3),
 				ui.text {
 					function()
-						return titles[phase()] or ""
+						return string.upper(titles[phase()] or "")
 					end,
+					text_size = 10.5,
+					letter_spacing = 1,
+					color = "$text.secondary",
+					-- No dots through the words.
+					bg = "$surface.base",
+					px = 6,
+					ml = -6,
+				},
+				ui.text {
+					function()
+						return `Pane {u().version or ""}`
+					end,
+					text_size = 16,
 					weight = 700,
-					grow = 1,
+					bg = "$surface.base",
+					px = 6,
+					ml = -6,
 				},
 				-- Only an update that is merely available can be put off.
-				ui.show(
+				ui.show(is("available"), ui.button {
+					absolute = true,
+					top = 4,
+					right = 4,
+					label = "Later",
+					tooltip = "Not now (hides this version)",
+					on_click = ui.action("update_dismiss"),
+					w = 22,
+					h = 22,
+					p = 0,
+					bg = "$surface.base",
+					color = "$text.secondary",
+					hover = { bg = "$accent", color = "$accent.text" },
+					items = "center",
+					justify = "center",
+					icons.icon("close", 12),
+				}),
+			},
+			ui.column {
+				w_full = true,
+				px = 12,
+				pb = 12,
+				gap = 10,
+				ui.text {
 					function()
-						return phase() == "available"
+						local x = u()
+						local p = phase()
+						if p == "downloading" then
+							return `{x.done_text or ""} of {x.total_text or ""}`
+						elseif p == "ready" then
+							return "Downloaded. Pane restarts to finish."
+						elseif p == "error" then
+							return "The download didn't finish."
+						end
+						return `You have {x.current or ""}.`
 					end,
-					ui.button {
-						label = "Later",
-						tooltip = "Not now (hides this version)",
-						on_click = ui.action("update_dismiss"),
-						w = 22,
-						h = 22,
-						p = 0,
-						bg = "#00000000",
-						color = "$accent.text",
-						hover = { opacity = 0.6 },
-						items = "center",
-						justify = "center",
-						icons.icon("close", 12, "$accent.text"),
-					}
-				),
-			},
-			ui.text {
-				function()
-					local x = u()
-					local p = phase()
-					if p == "downloading" then
-						return `{x.done_text or ""} of {x.total_text or ""}`
-					elseif p == "ready" then
-						return `Pane {x.version} is downloaded. Restart to finish.`
-					elseif p == "error" then
-						return "The download didn't finish."
-					end
-					return `Pane {x.version} is out. You have {x.current}.`
-				end,
-				text_size = 12,
-				wrap = true,
-				opacity = 0.85,
-			},
-			ui.show(
-				function()
-					return phase() == "downloading"
-				end,
-				ui.div {
+					text_size = 12,
+					color = "$text.secondary",
+					wrap = true,
+				},
+				ui.show(is("downloading"), meter.meter {
+					data = function()
+						return { bytes = { apps = u().progress or 0 }, total = 1 }
+					end,
+					scanning = is("downloading"),
+					motion = theme.motion(state.setting),
+					dot = 5,
+					gap = 1,
 					w_full = true,
-					h = 6,
-					border = 1,
-					border_color = "$accent.text",
-					overflow = "hidden",
-					ui.div {
-						h_full = true,
-						w = function()
-							return `{math.max(2, math.floor((u().progress or 0) * 100))}%`
-						end,
-						bg = "$accent.text",
-					},
-				}
-			),
-			ui.switch(phase, {
-				available = card_button("Get the update", "download", update_modal.start),
-				downloading = card_button("Show progress", "download", function()
-					update_modal.open:set(true)
-				end),
-				ready = card_button("Update now", "refresh", function()
-					ui.invoke("update_install")
-				end),
-				error = card_button("Try again", "refresh", update_modal.start),
-			}),
+					h = 11,
+					label = "Download progress",
+				}),
+				ui.switch(phase, {
+					available = banner_button("Get the update", "download", update_modal.start),
+					downloading = banner_button("Show progress", "download", function()
+						update_modal.open:set(true)
+					end),
+					ready = banner_button("Update now", "refresh", function()
+						ui.invoke("update_install")
+					end),
+					error = banner_button("Try again", "refresh", update_modal.start),
+				}),
+				ui.button(dither.hover {
+					label = "What's new",
+					on_click = whats_new.offer,
+					w_full = true,
+					h = 26,
+					bg = "#00000000",
+					color = "$text.secondary",
+					hover = { bg = "#00000000", color = "$text.primary" },
+					items = "center",
+					justify = "center",
+					ui.text { "What's new", text_size = 12.5 },
+				}),
+			},
+			dither.reveal(nil, 4, 420),
 		}
 	)
 end

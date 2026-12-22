@@ -6,6 +6,7 @@
 mod about;
 mod app;
 mod bin;
+mod changelog;
 mod icons;
 mod nav;
 mod ops;
@@ -111,6 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 move || app::dress_windows(&a)
             };
             let follow = windows::follow(&host, cx, dress.clone());
+            cx.tasks.spawn(windows::dress_when_made(dress.clone()));
             // Files copied in another app: "Paste N items" when Pane comes back.
             let clipboard_watch = {
                 let (a, active, runtime) = (app.clone(), cx.ui.observe_window_active(), cx.ui.runtime.clone());

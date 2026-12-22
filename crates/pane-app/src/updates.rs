@@ -44,6 +44,8 @@ pub struct Release {
     pub name: String,
     pub url: String,
     pub notes: String,
+    /// The notes whole, as the changelog window shows them.
+    pub changes: crate::changelog::Notes,
     /// The setup program: where to download it, its name, size and SHA-256.
     pub asset_url: String,
     pub asset_name: String,
@@ -129,6 +131,7 @@ pub fn parse_release(json: &str) -> Option<Release> {
         name: s("name"),
         url: s("html_url"),
         notes: notes.chars().take(160).collect(),
+        changes: crate::changelog::parse_notes(&s("body")),
         asset_url,
         asset_name,
         asset_size,
@@ -155,6 +158,9 @@ pub fn fetch_latest() -> Result<Option<Release>, String> {
             name: format!("Pane {v}"),
             url: format!("https://github.com/{REPO}/releases"),
             notes: "A pretend release for testing the update card.".into(),
+            changes: crate::changelog::parse_notes(
+                "A pretend release.\n\n## New\n- **An update card.** For trying it without a release.",
+            ),
             asset_url: String::new(),
             asset_name: String::new(),
             asset_size: 0,
@@ -388,6 +394,7 @@ fn publish(updates: &Updates) {
             ("name", Value::from(r.name.as_str())),
             ("url", Value::from(r.url.as_str())),
             ("notes", Value::from(r.notes.as_str())),
+            ("changes", crate::app::json_to_value(&crate::changelog::notes_json(&r.version, "", &r.changes))),
             ("phase", Value::from(s.phase)),
             ("progress", Value::from(if s.total > 0 { s.done as f64 / s.total as f64 } else { 0.0 })),
             ("done_text", Value::from(mb(s.done).as_str())),
