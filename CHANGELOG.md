@@ -5,7 +5,7 @@ about it, then "## New", "## Changed", "## Fixed" with "- **Name.** What it
 does." items. The same text makes the GitHub release's notes. A version above
 the one being built isn't shown. -->
 
-# 0.5.0
+# 1.0.0 2026-12-22
 
 Pane in black and white, with everything redrawn in pixels and dither.
 
