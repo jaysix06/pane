@@ -1,6 +1,6 @@
 # Pane roadmap
 
-Where Pane is and what comes next. Latest release: **1.1.0** (undo, split view and Quick Look; 1.0.0: black and white, pixel icons and dither, more of Explorer's commands, and a changelog after updates; 0.4.1: the sidebar runs up to the navigation bar and the command row shows the folder's name; 0.4.0 brought the Recycle Bin inside Pane, and Pane's own right-click menus; 0.3.0 brought drag-select, resizable columns and preview pane, item checkboxes, instant whole-drive search and zip browsing; 0.2.x brought Settings, folder search, session restore, the folder view redesign, and Milestone 6's polish and performance).
+Where Pane is and what comes next. Latest release: **1.1.1** (WebP, wrapped text and laid-out JSON in previews; 1.1.0: undo, split view and Quick Look; 1.0.0: black and white, pixel icons and dither, more of Explorer's commands, and a changelog after updates; 0.4.1: the sidebar runs up to the navigation bar and the command row shows the folder's name; 0.4.0 brought the Recycle Bin inside Pane, and Pane's own right-click menus; 0.3.0 brought drag-select, resizable columns and preview pane, item checkboxes, instant whole-drive search and zip browsing; 0.2.x brought Settings, folder search, session restore, the folder view redesign, and Milestone 6's polish and performance).
 
 **In 1.1.1:**
 

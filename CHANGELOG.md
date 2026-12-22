@@ -5,7 +5,7 @@ about it, then "## New", "## Changed", "## Fixed" with "- **Name.** What it
 does." items. The same text makes the GitHub release's notes. A version above
 the one being built isn't shown. -->
 
-# 1.1.1 unreleased
+# 1.1.1 2026-12-22
 
 Quick Look reads more kinds of files, and copes with very long lines.
 

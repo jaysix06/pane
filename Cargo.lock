@@ -2484,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "pane-app"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "embed-resource",
  "futures-channel",
@@ -2503,7 +2503,7 @@ dependencies = [
 
 [[package]]
 name = "pane-fs"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "windows",
  "zip",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "pane-scan"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2520,7 +2520,7 @@ dependencies = [
 
 [[package]]
 name = "pane-scan-service"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "pane-scan",
  "serde",
@@ -2531,7 +2531,7 @@ dependencies = [
 
 [[package]]
 name = "pane-setup"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "embed-resource",
  "miniz_oxide 0.9.1",
@@ -2540,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "pane-shell"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "image",
  "windows",
