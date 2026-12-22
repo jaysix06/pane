@@ -193,7 +193,8 @@ local function picture(): Node
 end
 
 -- The file's text, coloured by its language when it's code (a textarea
--- made per language: its highlighter is fixed for its life).
+-- made per language: its highlighter is fixed for its life). Plain text and
+-- JSON wrap; code keeps its lines, and scrolls.
 local function code_box(lang: string?): Node
 	return ui.textarea {
 		label = "File contents",
@@ -202,6 +203,7 @@ local function code_box(lang: string?): Node
 		end,
 		read_only = true,
 		line_numbers = true,
+		wrap = lang == nil or lang == "json",
 		font = "$font.mono",
 		text_size = 12,
 		w_full = true,

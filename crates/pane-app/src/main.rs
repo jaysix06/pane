@@ -11,6 +11,7 @@ mod icons;
 mod nav;
 mod ops;
 mod preview;
+mod pretty;
 mod search;
 mod selection;
 mod session;

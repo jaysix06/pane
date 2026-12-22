@@ -32,10 +32,11 @@ pub fn icon_rgba(path: &Path, size: u32) -> Option<Icon> {
 /// The shell's thumbnail of `path` (a picture or video frame), fitted inside
 /// `size` by `size` pixels, keeping its shape. `None` when the file has no
 /// thumbnail (no thumbnail handler for its type, or it can't be read): the
-/// shell never falls back to the icon here. Slow (it may decode the file):
+/// shell never falls back to the icon here. A WebP it can't read is decoded by
+/// Pane (webp.rs). Slow (it may decode the file):
 /// call off the UI thread, with COM ([`crate::init_com`]).
 pub fn thumbnail_rgba(path: &Path, size: u32) -> Option<Icon> {
-    shell_image(path, size, SIIGBF_THUMBNAILONLY)
+    shell_image(path, size, SIIGBF_THUMBNAILONLY).or_else(|| crate::webp::thumbnail(path, size))
 }
 
 fn shell_image(path: &Path, size: u32, flags: SIIGBF) -> Option<Icon> {

@@ -21,6 +21,8 @@ mod places;
 #[cfg(windows)]
 pub mod recycle;
 #[cfg(windows)]
+mod webp;
+#[cfg(windows)]
 mod win;
 
 #[cfg(windows)]

@@ -5,6 +5,17 @@ about it, then "## New", "## Changed", "## Fixed" with "- **Name.** What it
 does." items. The same text makes the GitHub release's notes. A version above
 the one being built isn't shown. -->
 
+# 1.1.1 unreleased
+
+Quick Look reads more kinds of files, and copes with very long lines.
+
+## Changed
+- **Easier to read.** Text and JSON wrap to the window in Quick Look and the preview pane, and JSON is laid out with one value a line.
+
+## Fixed
+- **WebP pictures** show in Quick Look, the preview pane and grid view, on any Windows. An animated one shows its first frame.
+- Minified code and other files with very long lines show in the preview.
+
 # 1.1.0 2026-12-22
 
 Undo, two folders side by side, and a quick look inside files.

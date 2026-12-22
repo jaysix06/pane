@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"
 sha2 = "0.11"
+image = { version = "0.25", default-features = false, features = ["webp"] }
 pane-fs = { path = "crates/pane-fs" }
 pane-shell = { path = "crates/pane-shell" }
 pane-scan = { path = "crates/pane-scan" }

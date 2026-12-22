@@ -2,6 +2,14 @@
 
 Where Pane is and what comes next. Latest release: **1.1.0** (undo, split view and Quick Look; 1.0.0: black and white, pixel icons and dither, more of Explorer's commands, and a changelog after updates; 0.4.1: the sidebar runs up to the navigation bar and the command row shows the folder's name; 0.4.0 brought the Recycle Bin inside Pane, and Pane's own right-click menus; 0.3.0 brought drag-select, resizable columns and preview pane, item checkboxes, instant whole-drive search and zip browsing; 0.2.x brought Settings, folder search, session restore, the folder view redesign, and Milestone 6's polish and performance).
 
+**In 1.1.1:**
+
+- *WebP* (`pane_shell`'s `webp.rs`). Windows only reads WebP with a codec from the Store, so the shell had no thumbnail for one. Pane decodes it itself (the `image` crate) when the shell can't, going by the file's contents, not its name. Files kept in the cloud are left alone. Optimised, a 3456-pixel lossless picture takes about 0.1 s and a panorama about 0.7 s.
+- *JSON laid out* (`pretty.rs`). Only the space between tokens changes, so keys, numbers and strings are exactly the file's, and a file cut at the preview's size limit still works. JSON with comments or mistakes shows as written.
+- *Wrapping.* Plain text and JSON wrap; code still scrolls sideways.
+- *Very long lines are broken* before the text box gets them (`preview.rs`: `break_long_lines`), at a space past 2,000 bytes and every 1,000 where there is none. zgx wraps an unbroken stretch at a cost that grows with its square (20 KB took 217 MB, a megabyte all the memory there was), and can't draw a screenful of very long lines (a frame's geometry is limited to 32 MiB). The breaks count as lines in the gutter and are in what's copied.
+- Checked on screen in the dev build: lossless, animated, large and misnamed WebP, in Quick Look, the grid and the preview pane; JSON minified, over the size limit and with comments; a megabyte on one line, with and without spaces; minified JavaScript.
+
 **In 1.1.0:**
 
 - *Undo* (Ctrl+Z, the empty-space menu and More; `undo.rs`). The last 20 moves, copies, renames, deletes to the Recycle Bin and new files or folders. A copy or a new file is undone into the Recycle Bin, a new folder only if it's still empty, and an item that replaced or merged into another is left out. Forgotten when Pane closes. There is no redo.

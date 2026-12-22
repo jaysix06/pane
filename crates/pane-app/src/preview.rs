@@ -9,7 +9,8 @@
 //! Content is one of:
 //! - "image": the shell's thumbnail, large (pictures, videos, and any type
 //!   with a thumbnail handler, such as PDFs once a reader installs one);
-//! - "text": the start of a text or code file, up to the size limit;
+//! - "text": the start of a text or code file, up to the size limit, JSON
+//!   indented (pretty.rs);
 //! - "icon": the file's icon, for everything else.
 
 use std::cell::{Cell, RefCell};
@@ -30,6 +31,10 @@ const PIXELS: u32 = 768;
 const PIXELS_LARGE: u32 = 1920;
 /// Folders are counted up to this many items.
 const COUNT_LIMIT: usize = 100_000;
+/// The longest line of text shown, and the longest stretch in one without a
+/// space, in bytes (`break_long_lines`).
+const LONGEST_LINE: usize = 2000;
+const LONGEST_RUN: usize = 1000;
 
 /// What to preview, from the selection.
 pub enum Target {
@@ -271,7 +276,10 @@ fn work(slot: &(Mutex<Option<Job>>, Condvar), done: &UnboundedSender<Done>) {
             (None, pane_shell::thumbnail_rgba(&job.path, job.pixels).map_or(Content::Icon, Content::Image))
         } else {
             let content = match read_text(&job.path, job.max_bytes) {
-                Some((text, truncated)) => Content::Text { text, truncated },
+                Some((text, truncated)) => {
+                    let laid_out = if is_json(&job.path) { crate::pretty::json(&text, truncated) } else { None };
+                    Content::Text { text: break_long_lines(laid_out.unwrap_or(text)), truncated }
+                }
                 None => pane_shell::thumbnail_rgba(&job.path, job.pixels).map_or(Content::Icon, Content::Image),
             };
             (None, content)
@@ -290,6 +298,42 @@ fn count_items(dir: &std::path::Path) -> (usize, bool) {
         }
         Err(_) => (0, false),
     }
+}
+
+fn is_json(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("jsonc"))
+}
+
+/// `text` with its longest lines broken: at a space past [`LONGEST_LINE`], and
+/// inside a stretch without one (base64, minified files) past
+/// [`LONGEST_RUN`]. The text box shapes a line whole, and wraps an unbroken
+/// stretch at a cost that grows with its square: 20 KB took 217 MB, and a
+/// megabyte all the memory there was.
+fn break_long_lines(text: String) -> String {
+    let too_long = |run: &str| run.len() > LONGEST_RUN;
+    if text.lines().all(|line| line.len() <= LONGEST_LINE) && !text.split_ascii_whitespace().any(too_long) {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len() + text.len() / LONGEST_RUN + 1);
+    let mut line = 0;
+    // Words, each with the space after it.
+    for word in text.split_inclusive(|c: char| c.is_ascii_whitespace()) {
+        if line > 0 && line + word.len().min(LONGEST_RUN) > LONGEST_LINE {
+            out.push('\n');
+            line = 0;
+        }
+        let mut rest = word;
+        while too_long(rest.trim_ascii_end()) {
+            let (head, tail) = rest.split_at(rest.floor_char_boundary(LONGEST_RUN));
+            out.push_str(head);
+            out.push('\n');
+            line = 0;
+            rest = tail;
+        }
+        out.push_str(rest);
+        line = if rest.ends_with('\n') { 0 } else { line + rest.len() };
+    }
+    out
 }
 
 /// The start of `path` as text, and whether there was more, or `None` for a
@@ -357,5 +401,26 @@ mod tests {
         assert_eq!(read_text(&file, 4), Some(("abcd".into(), true)));
         assert_eq!(read_text(&file, 6), Some(("abcdef".into(), false)));
         std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn breaks_only_lines_too_long_to_show() {
+        let bare = |s: &str| s.replace('\n', "");
+        let prose = "a line of words\r\n".repeat(LONGEST_LINE);
+        assert_eq!(break_long_lines(prose.clone()), prose);
+        let fits = format!("x {} y", "z".repeat(LONGEST_RUN));
+        assert_eq!(break_long_lines(fits.clone()), fits);
+
+        // "é" is two bytes, and the odd start puts the limit inside one.
+        let unbroken = format!("\"a\": \"{}\"\nnext", "é".repeat(LONGEST_RUN * 2));
+        let broken = break_long_lines(unbroken.clone());
+        assert!(broken.split_ascii_whitespace().all(|run| run.len() <= LONGEST_RUN));
+        assert_eq!(bare(&broken), bare(&unbroken), "nothing lost");
+        assert!(broken.ends_with("\nnext"));
+
+        let one_line = "word ".repeat(LONGEST_LINE);
+        let broken = break_long_lines(one_line.clone());
+        assert!(broken.lines().all(|line| line.len() <= LONGEST_LINE && line.starts_with("word")));
+        assert_eq!(bare(&broken), one_line, "nothing lost");
     }
 }
