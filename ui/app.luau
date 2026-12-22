@@ -209,6 +209,164 @@ local function overview_footer(): Node
 	})
 end
 
+-- Split view ------------------------------------------------------------------
+-- Each side has its own folder view (views.luau); without a split only the
+-- active one shows. A bar over each says where it is, inverted on the side
+-- the commands act on. The line between them drags.
+
+-- The left side's part of the width.
+local left_part = ui.state("split_left", 0.5)
+local sides_ref = ui.ref()
+
+local function side_bar(i: number): Node
+	local side = state.for_side(i)
+	local function here(): boolean
+		return state.side:get() == i
+	end
+	local function place(): any
+		local n = side.nav:get()
+		return n
+	end
+	return ui.row {
+		role = "button",
+		label = function()
+			local n = place()
+			return if n then n.address else ""
+		end,
+		on_click = function()
+			ui.invoke("focus_side", i)
+		end,
+		w_full = true,
+		shrink = 0,
+		h = 26,
+		pl = 12,
+		pr = 2,
+		gap = 8,
+		items = "center",
+		bg = function()
+			return if here() then "$accent" else "$surface.raised"
+		end,
+		color = function()
+			return if here() then "$accent.text" else "$text.secondary"
+		end,
+		border_sides = { 0, 0, 1, 0 },
+		border_color = "$border",
+		ui.text {
+			function()
+				local n = place()
+				if n == nil then
+					return ""
+				elseif n.search then
+					return `Results for "{n.search}"`
+				end
+				-- The last few folders: a long path would be cut to "C:…".
+				local parts = {}
+				local from = math.max(1, #n.crumbs - 2)
+				for k = from, #n.crumbs do
+					table.insert(parts, n.crumbs[k].label)
+				end
+				return (if from > 1 then "… › " else "") .. table.concat(parts, " › ")
+			end,
+			literal = true,
+			truncate = true,
+			grow = 1,
+			min_w = 0,
+			text_size = 12,
+		},
+		ui.text {
+			function()
+				local n = place()
+				return if n and n.overview then "" else (side.status:get() :: any).items or ""
+			end,
+			text_size = 11,
+			opacity = 0.7,
+			shrink = 0,
+		},
+		ui.button {
+			label = "Close this side",
+			tooltip = "Close this side",
+			on_click = function()
+				ui.invoke("close_side", i)
+			end,
+			w = 22,
+			h = 22,
+			p = 0,
+			shrink = 0,
+			bg = "#00000000",
+			color = "currentColor",
+			hover = { bg = "#00000000", opacity = 0.5 },
+			items = "center",
+			justify = "center",
+			icons.icon("close", 12),
+		},
+	}
+end
+
+local function side_pane(i: number): Node
+	local side = state.for_side(i)
+	return ui.show(
+		function()
+			return state.split:get() or state.side:get() == i
+		end,
+		ui.column {
+			basis = 0,
+			grow = function()
+				if not state.split:get() then
+					return 1
+				end
+				return if i == 1 then left_part:get() else 1 - left_part:get()
+			end,
+			-- Room for names before the preview pane takes more.
+			min_w = function()
+				return if state.split:get() then 220 else 360
+			end,
+			h_full = true,
+			ui.show(function()
+				return state.split:get()
+			end, side_bar(i)),
+			ui.show(function()
+				local n = side.nav:get()
+				return n ~= nil and n.overview == true
+			end, Overview(i), Views(i)),
+		}
+	)
+end
+
+local function split_line(): Node
+	local from: { x: number, part: number }? = nil
+	return ui.show(
+		function()
+			return state.split:get()
+		end,
+		ui.div {
+			w = 5,
+			h_full = true,
+			shrink = 0,
+			bg = "$surface.base",
+			border_sides = { 0, 1, 0, 1 },
+			border_color = "$border",
+			hover = { bg = "$accent" },
+			cursor = "col_resize",
+			label = "Resize the sides",
+			on_press = function(e)
+				from = { x = e.x, part = left_part:peek() }
+			end,
+			on_pointer_move = function(e)
+				local el = sides_ref:peek()
+				if from and el and el.width > 0 then
+					left_part:set(math.clamp(from.part + (e.x - from.x) / el.width, 0.2, 0.8))
+				end
+			end,
+			on_release = function()
+				from = nil
+			end,
+			on_double_click = function()
+				left_part:set(0.5)
+			end,
+		}
+	)
+end
+
 local function is_overview(): boolean
 	local n = state.nav:get()
 	return n ~= nil and n.overview == true
@@ -271,28 +429,24 @@ return ui.column {
 					border_color = "$border.subtle",
 					overflow = "hidden",
 					relative = true,
-					ui.show(is_overview, ui.column {
+					ui.row {
 						grow = 1,
 						w_full = true,
 						min_h = 0,
-						Overview(),
-						overview_footer(),
-					}, ui.row {
-						grow = 1,
-						w_full = true,
-						min_h = 0,
-						ui.column {
+						ui.row {
+							ref = sides_ref,
 							grow = 1,
-							-- Room for names before the preview pane takes more.
-							min_w = 360,
+							min_w = 0,
 							h_full = true,
-							Views(),
-							status_bar(),
+							side_pane(1),
+							split_line(),
+							side_pane(2),
 						},
 						ui.show(function()
-							return state.setting("preview_pane") == true
-						end, Preview()),
-					}),
+							return state.setting("preview_pane") == true and not state.split:get() and not is_overview()
+						end, Preview.pane()),
+					},
+					ui.show(is_overview, overview_footer(), status_bar()),
 				},
 			},
 		},
@@ -302,5 +456,6 @@ return ui.column {
 	update_modal.dialog(),
 	about.dialog(),
 	whats_new.dialog(),
+	Preview.quick_look(),
 	toast.host(),
 }

@@ -1,12 +1,56 @@
 -- The folder's contents in three layouts: details (columns), list
 -- (compact), and grid (big icons). All are virtual lists: only rows on
 -- screen are built, so 100,000 items cost what 30 do.
+--
+-- There is one for each side of a split view, made whole (its own rows,
+-- scroll, selection rectangle): `state` in here is that side's.
 
-local state = require("../state")
+local shared = require("../state")
 local common = require("./common")
 local dither = require("./dither")
 local commands = require("./commands")
 local shortcuts = require("../shortcuts")
+
+-- Actions that say what they act on, or act on no folder: they don't make
+-- a side the active one.
+local ANYWHERE = {
+	drop = true,
+	recycle = true,
+	set_setting = true,
+	thumbs_show = true,
+	thumbs_hide = true,
+	pin = true,
+	focus_side = true,
+}
+
+local everywhere = ui
+
+local function make(SIDE: number): Node
+local state = shared.for_side(SIDE)
+-- `ui` for this side: its own keyed state, and what's done in it is done
+-- to it (Rust's actions act on the active side).
+local ui: typeof(everywhere) = setmetatable({
+	state = function(key: string, initial: any): any
+		return everywhere.state(`{key}:{SIDE}`, initial)
+	end,
+	invoke = function(action: string, ...: any)
+		if not ANYWHERE[action] and shared.side:peek() ~= SIDE then
+			everywhere.invoke("focus_side", SIDE)
+		end
+		return everywhere.invoke(action, ...)
+	end,
+}, { __index = everywhere }) :: any
+
+-- A press anywhere in the view makes its side the active one.
+local function come_here()
+	if shared.side:peek() ~= SIDE then
+		everywhere.invoke("focus_side", SIDE)
+	end
+end
+
+local function is_active(): boolean
+	return shared.side:get() == SIDE
+end
 
 -- Row heights: Settings → Appearance → Density.
 local function compact(): boolean
@@ -60,7 +104,7 @@ end
 -- it, else just the row.
 type Drag = { paths: { string } }
 
-local function drag_payload(row: state.Row): Drag
+local function drag_payload(row: shared.Row): Drag
 	if state.is_selected(row.id) then
 		local paths = {}
 		for id in state.sel:peek().ids do
@@ -71,7 +115,15 @@ local function drag_payload(row: state.Row): Drag
 	return { paths = { state.path_of(row.id) } }
 end
 
+-- Without a target: this side's folder (dropping doesn't change sides).
 local function drop_on(target: string?, paths: { string })
+	if target == nil then
+		local n = state.nav:peek()
+		if n == nil or n.search or string.sub(n.path, 1, 2) == "::" then
+			return
+		end
+		target = n.path
+	end
 	ui.invoke("drop", { paths = paths, target = target, copy = ui.modifiers.control:peek() })
 end
 
@@ -113,7 +165,7 @@ end
 
 -- The menu for the item at `i` (and the rest of the selection when it is
 -- part of it). Rust selects it as the menu opens.
-local function item_menu(i: number, r: state.Row): { Node }
+local function item_menu(i: number, r: shared.Row): { Node }
 	local entry, line = common.menu_entry, common.menu_line
 	ui.invoke("menu_select", i)
 
@@ -138,6 +190,7 @@ local function item_menu(i: number, r: state.Row): { Node }
 		end, { icon = "external", key = function()
 			return "Enter"
 		end }),
+		entry("Quick Look", commands.quick_look, { icon = "preview", key = key("quick_look") }),
 	}
 	if folder and not zip then
 		table.insert(items, entry("Open in new tab", function()
@@ -170,6 +223,13 @@ local function item_menu(i: number, r: state.Row): { Node }
 		end, { icon = "paste" }))
 	end
 	table.insert(items, entry("Copy path", commands.copy_path, { icon = "link", key = key("copy_path") }))
+	if state.split:peek() then
+		table.insert(items, line())
+		if not zip then
+			table.insert(items, entry("Move to the other side", commands.move_across, { icon = "forward", key = key("move_across") }))
+		end
+		table.insert(items, entry("Copy to the other side", commands.copy_across, { icon = "copy", key = key("copy_across") }))
+	end
 	if zip then
 		return items
 	end
@@ -273,6 +333,11 @@ local function folder_menu(): { Node }?
 		)
 	end
 	table.insert(items, line())
+	local last = state.undo:peek()
+	if last then
+		table.insert(items, entry(`Undo {last}`, commands.undo, { icon = "undo", key = key("undo") }))
+		table.insert(items, line())
+	end
 	table.insert(items, entry("Select all", function()
 		ui.invoke("select_all")
 	end, { icon = "check", key = key("select_all") }))
@@ -342,6 +407,7 @@ local item_pressed = false
 local swallow_click = false
 
 local function claim_press()
+	come_here()
 	item_pressed = true
 end
 
@@ -570,6 +636,7 @@ end
 
 -- The list's press: starts a rectangle unless an item took the press.
 local function list_press(e: any)
+	come_here()
 	if item_pressed then
 		item_pressed = false
 		return
@@ -642,7 +709,7 @@ end
 -- What a press on an item does, shared by every layout.
 -- `whole`: a press anywhere on the item is on it (list and grid); in
 -- details view only its icon and name are, the rest starts a drag-select.
-local function item_handlers(index: () -> number, row: () -> state.Row, whole: boolean)
+local function item_handlers(index: () -> number, row: () -> shared.Row, whole: boolean)
 	return {
 		on_press = if whole then claim_press else nil,
 		-- Drag out to other apps or onto folders; folders take drops and
@@ -743,7 +810,7 @@ end
 
 -- The name, or a field while renaming it in place (F2, the menu's Rename,
 -- a new folder). Enter or leaving the field renames; Escape cancels.
-local function name_cell(r: () -> state.Row, index: () -> number, grow: boolean?): Node
+local function name_cell(r: () -> shared.Row, index: () -> number, grow: boolean?): Node
 	-- What is typed, followed with on_change, so Enter can commit it and
 	-- stop there (it must not reach the window's Enter = open).
 	local draft: string? = nil
@@ -759,7 +826,7 @@ local function name_cell(r: () -> state.Row, index: () -> number, grow: boolean?
 	end
 	return ui.show(
 		function()
-			return state.renaming:get() == r().id
+			return is_active() and state.renaming:get() == r().id
 		end,
 		ui.input {
 			value = function()
@@ -825,7 +892,7 @@ local function name_cell(r: () -> state.Row, index: () -> number, grow: boolean?
 end
 
 -- Cut items fade until they are pasted.
-local function cut_opacity(r: () -> state.Row): () -> number
+local function cut_opacity(r: () -> shared.Row): () -> number
 	return function()
 		return if state.is_cut(r().id) then 0.45 else 1
 	end
@@ -866,7 +933,7 @@ local function check_box(checked: () -> boolean, on_toggle: () -> (), label: str
 	}
 end
 
-local function item_check(index: () -> number, row: () -> state.Row?): Node
+local function item_check(index: () -> number, row: () -> shared.Row?): Node
 	return check_box(function()
 		local r = row()
 		return r ~= nil and state.is_selected(r.id)
@@ -1112,8 +1179,8 @@ local function group_header(which: () -> string?): Node
 	}
 end
 
-local function details_row(_item: state.Row, index: State<number>, row: State<state.Row>): Node
-	local function r(): state.Row
+local function details_row(_item: shared.Row, index: State<number>, row: State<shared.Row>): Node
+	local function r(): shared.Row
 		return row:get()
 	end
 	local function field(name: string): () -> string
@@ -1280,8 +1347,8 @@ end
 
 -- List ---------------------------------------------------------------------
 
-local function list_row(_item: state.Row, index: State<number>, row: State<state.Row>): Node
-	local function r(): state.Row
+local function list_row(_item: shared.Row, index: State<number>, row: State<shared.Row>): Node
+	local function r(): shared.Row
 		return row:get()
 	end
 	return ui.row(dither.hover(with({
@@ -1369,7 +1436,7 @@ local function soft_breaks(name: string): string
 end
 
 local function grid_cell(i: number): Node
-	local function r(): state.Row?
+	local function r(): shared.Row?
 		return state.rows:at(i)
 	end
 	local icon = state.setting("icon_size") or 64
@@ -1442,7 +1509,7 @@ local function grid_cell(i: number): Node
 	}, item_handlers(function()
 		return i
 	end, function()
-		return r() :: state.Row
+		return r() :: shared.Row
 	end, true))))
 end
 
@@ -1481,7 +1548,7 @@ end
 
 -- The list -------------------------------------------------------------------
 
-local function keyed(item: state.Row): string
+local function keyed(item: shared.Row): string
 	return item.id
 end
 
@@ -1501,6 +1568,11 @@ local function on_list_key(e): boolean
 		return false
 	end
 	local key = e.key
+	-- In a split, Tab goes to the other side, as two-pane managers have it.
+	if key == "Tab" and not e.ctrl and not e.shift and shared.split:peek() then
+		everywhere.invoke("focus_side", 3 - SIDE)
+		return true
+	end
 	local grid = state.view() == "grid"
 	if grid and (key == "ArrowLeft" or key == "ArrowRight") then
 		ui.invoke("move", { key = if key == "ArrowLeft" then "ArrowUp" else "ArrowDown", shift = e.shift, page = 1 })
@@ -1599,7 +1671,7 @@ local function empty_or_error(): Node
 					return ""
 				end
 				-- Filtered by what's typed in the search box, and nothing left.
-				local typed = state.search_text:get()
+				local typed = if n then n.filter or "" else ""
 				if typed ~= "" and n and not n.search then
 					return if n.recycle
 						then `Nothing in the Recycle Bin matches “{typed}”.`
@@ -1633,7 +1705,36 @@ ui.effect(function()
 	el:scroll_to_row(row, { align = "nearest" })
 end)
 
-return function(): Node
+-- The keyboard follows the active side.
+local was_active = shared.side:peek() == SIDE
+ui.effect(function()
+	local now = is_active()
+	if now and not was_active then
+		ui.after(0, function()
+			local el = view_ref:peek()
+			if el and not state.editing_address:peek() then
+				el:focus()
+			end
+		end)
+	end
+	was_active = now
+end)
+-- And comes back to the list as Quick Look closes.
+local was_quick = false
+ui.effect(function()
+	local quick = shared.quick:get()
+	if was_quick and not quick then
+		ui.after(30, function()
+			local el = view_ref:peek()
+			if el and shared.side:peek() == SIDE then
+				el:focus()
+			end
+		end)
+	end
+	was_quick = quick
+end)
+
+local function view(): Node
 	return ui.column {
 		grow = 1,
 		w_full = true,
@@ -1725,3 +1826,8 @@ return function(): Node
 		marquee_box(),
 	}
 end
+
+return view()
+end
+
+return make

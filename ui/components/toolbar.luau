@@ -388,6 +388,16 @@ local function view_menu(): Node
 		layout("list", "List", "view_list"),
 		layout("grid", "Grid", "view_grid"),
 		line(),
+		entry("Split view", function()
+			ui.invoke("toggle_split")
+		end, {
+			checked = function()
+				return state.split:get()
+			end,
+			key = function()
+				return shortcuts.key("split")
+			end,
+		}),
 		shown("Preview pane", "preview_pane", "preview"),
 		shown("Hidden items", "show_hidden"),
 		shown("File name extensions", "show_extensions"),
@@ -516,6 +526,19 @@ local function selection_more(): Node
 		open = open,
 		label = "More for the selection",
 		anchor = common.icon_button { label = "More for the selection", icon = "more", size = 30, on_click = ui.toggle(open) },
+		entry("Quick Look", commands.quick_look, { icon = "preview", key = function()
+			return shortcuts.key("quick_look")
+		end }),
+		ui.show(function()
+			return state.split:get() and on_disk()
+		end, entry("Move to the other side", commands.move_across, { icon = "forward", key = function()
+			return shortcuts.key("move_across")
+		end })),
+		ui.show(function()
+			return state.split:get()
+		end, entry("Copy to the other side", commands.copy_across, { icon = "copy", key = function()
+			return shortcuts.key("copy_across")
+		end })),
 		ui.show(one("files"), entry("Open with…", function()
 			ui.invoke("open_with")
 		end, { icon = "external" })),
@@ -855,6 +878,11 @@ local function more_menu(): Node
 			customize.open:set(true)
 		end, "palette"),
 		common.separator(),
+		ui.show(function()
+			return state.undo:get() ~= nil
+		end, common.menu_entry("Undo", commands.undo, { icon = "undo", key = function()
+			return shortcuts.key("undo")
+		end })),
 		common.menu_item("Pin to Quick access", function()
 			ui.invoke("pin_current")
 		end, "pin"),
@@ -954,6 +982,17 @@ local function command_row(): Node
 			sort_menu(),
 			view_menu(),
 			common.icon_button {
+				label = "Split view (Ctrl+\\)",
+				icon = "split",
+				on_click = ui.action("toggle_split"),
+				active = function()
+					return state.split:get()
+				end,
+			},
+			-- A split takes the preview pane's room (Quick Look still works).
+			ui.show(function()
+				return not state.split:get()
+			end, common.icon_button {
 				label = "Preview pane (Alt+P)",
 				icon = "preview",
 				on_click = function()
@@ -962,7 +1001,7 @@ local function command_row(): Node
 				active = function()
 					return state.setting("preview_pane") == true
 				end,
-			},
+			}),
 		}
 	)
 end

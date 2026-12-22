@@ -1,6 +1,7 @@
 -- The preview pane beside the file list (Alt+P): the selected item's picture,
 -- the start of a text or code file, or its icon, with its details below.
--- Rust publishes what to show (crates/pane-app/src/preview.rs).
+-- Rust publishes what to show (crates/pane-app/src/preview.rs). Quick Look
+-- (Space) shows the same large, over the window.
 
 local state = require("../state")
 local common = require("./common")
@@ -118,7 +119,9 @@ fn layer(input: LayerInput) -> vec4<f32> {
 
 local motion = theme.motion(state.setting)
 
-local function shown_picture(dots: boolean): Node
+-- `develop`: it starts dithered and turns to the real picture by itself
+-- (Quick Look, where the picture is the point).
+local function shown_picture(dots: boolean, develop: boolean?): Node
 	local el: any = nil
 	local props: { [any]: any } = {
 		w_full = true,
@@ -131,6 +134,18 @@ local function shown_picture(dots: boolean): Node
 			w_full = true,
 			h_full = true,
 			fit = "contain",
+			on_load = if develop
+				then function()
+					if el and dots then
+						anime.animate(el, {
+							layerParam0 = { 0, 1 },
+							delay = if motion() then 180 else 0,
+							duration = if motion() then 700 else 0,
+							ease = "linear",
+						})
+					end
+				end
+				else nil,
 		},
 	}
 	if dots then
@@ -140,7 +155,7 @@ local function shown_picture(dots: boolean): Node
 			el = e
 		end
 		props.on_hover = function(inside: boolean)
-			if el then
+			if el and not develop then
 				anime.animate(el, {
 					layerParam0 = if inside then 1 else 0,
 					duration = if motion() then 420 else 0,
@@ -280,7 +295,7 @@ end
 
 -- In a narrow window (one snapped to half the screen) the pane gives way
 -- before the file list does, down to its smallest width.
-return function(): Node
+local function pane(): Node
 	return ui.column {
 		w = width,
 		shrink = 1,
@@ -304,3 +319,177 @@ return function(): Node
 		edge(),
 	}
 end
+
+-- Quick Look ------------------------------------------------------------------
+
+-- Rust makes large previews while it's open. (Told a moment later: an
+-- effect mustn't call Rust.)
+ui.effect(function()
+	local on = state.quick:get()
+	ui.after(0, function()
+		ui.invoke("quick_look", on)
+	end)
+end)
+
+local function close_quick()
+	state.quick:set(false)
+end
+
+-- The arrows go through the folder behind it.
+local function quick_key(e): boolean
+	local key = e.key
+	local grid = state.view() == "grid"
+	if key == " " or key == "Escape" then
+		close_quick()
+	elseif key == "Enter" then
+		close_quick()
+		ui.invoke("open_selection")
+	elseif key == "ArrowLeft" or key == "ArrowRight" or (not grid and (key == "ArrowUp" or key == "ArrowDown")) then
+		local back = key == "ArrowLeft" or key == "ArrowUp"
+		ui.invoke("move", { key = if back then "ArrowUp" else "ArrowDown", shift = false, page = 1 })
+	elseif key == "ArrowUp" or key == "ArrowDown" then
+		local cols = state.quick_cols()
+		ui.invoke("move", { key = if key == "ArrowUp" then "PageUp" else "PageDown", shift = false, page = cols })
+	else
+		return false
+	end
+	return true
+end
+
+-- It leaves a margin of the window round it, and follows its size.
+local function quick_w(): number
+	local size = ui.window.size:get()
+	return math.clamp((if size and size.width then size.width else 1200) - 80, 320, 1400)
+end
+local function quick_h(): number
+	local size = ui.window.size:get()
+	return math.max(280, (if size and size.height then size.height else 800) - 80)
+end
+
+local function quick_body(): Node
+	local function facts(): string
+		local x = p()
+		if x == nil or x.state ~= "item" then
+			return ""
+		end
+		local out = {}
+		for _, row in x.details or {} do
+			if row.label ~= "Location" and row.label ~= "Created" then
+				table.insert(out, row.value)
+			end
+		end
+		return table.concat(out, "  ·  ")
+	end
+	local function kind(): string
+		local x = p()
+		if x == nil or x.state ~= "item" then
+			return "message"
+		end
+		return if x.content == "image" then "image" elseif x.content == "text" then "text" else "icon"
+	end
+	return ui.column {
+		w = quick_w,
+		h = quick_h,
+		relative = true,
+		focusable = true,
+		label = "Quick Look",
+		focus = { border_color = "$border.strong" },
+		on_mount = function(el)
+			el:focus()
+		end,
+		on_key = quick_key,
+		bg = "$surface.overlay",
+		border = 1,
+		border_color = "$border.strong",
+		ui.row {
+			w_full = true,
+			shrink = 0,
+			h = 44,
+			pl = 16,
+			pr = 6,
+			gap = 14,
+			items = "center",
+			border_sides = { 0, 0, 1, 0 },
+			border_color = "$border",
+			ui.text {
+				function()
+					return field("name")() or ""
+				end,
+				literal = true,
+				weight = 700,
+				text_size = 14,
+				truncate = true,
+				min_w = 0,
+				shrink = 1,
+			},
+			ui.text { facts, literal = true, color = "$text.secondary", text_size = 12, grow = 1, min_w = 0, truncate = true },
+			common.icon_button { label = "Open (Enter)", icon = "external", on_click = function()
+				close_quick()
+				ui.invoke("open_selection")
+			end },
+			common.icon_button { label = "Close (Space)", icon = "close", icon_size = 12, on_click = close_quick },
+		},
+		ui.div {
+			relative = true,
+			w_full = true,
+			grow = 1,
+			min_h = 0,
+			ui.switch(kind, {
+				image = ui.div {
+					w_full = true,
+					h_full = true,
+					p = 16,
+					ui.show(function()
+						return state.setting("dither_pictures") ~= false
+					end, shown_picture(true, true), shown_picture(false)),
+				},
+				text = ui.column { w_full = true, h_full = true, p = 12, text_view() },
+				icon = ui.column {
+					w_full = true,
+					h_full = true,
+					items = "center",
+					justify = "center",
+					gap = 20,
+					common.file_icon(function()
+						return field("icon")() or ""
+					end, function()
+						return field("dir")() == true
+					end, 128, true),
+					ui.text { facts, literal = true, color = "$text.secondary" },
+				},
+				message = message(),
+			}),
+			dither.reveal(function()
+				local x = p()
+				return if x and x.state == "item" then x.path else nil
+			end, 6, 240),
+		},
+		ui.row {
+			w_full = true,
+			shrink = 0,
+			h = 30,
+			px = 16,
+			items = "center",
+			border_sides = { 1, 0, 0, 0 },
+			border_color = "$border.subtle",
+			ui.text {
+				"Arrows: next and previous   Enter: open   Space: close",
+				color = "$text.tertiary",
+				text_size = 11.5,
+			},
+		},
+	}
+end
+
+local function quick_look(): Node
+	return ui.modal {
+		open = state.quick,
+		label = "Quick Look",
+		w = quick_w,
+		p = 0,
+		bg = "#00000000",
+		build = quick_body,
+	}
+end
+
+return { pane = pane, quick_look = quick_look }

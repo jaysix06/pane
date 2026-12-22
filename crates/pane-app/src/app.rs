@@ -189,23 +189,61 @@ fn show_filtered(tab: &mut Tab) {
 struct Out {
     tabs: Shared,
     active: Shared,
-    rows: Shared,
-    nav: Shared,
-    sel: Shared,
-    status: Shared,
+    /// What each side shows. Without a split only one is on screen.
+    sides: [SideOut; 2],
+    /// The side the active tab is on (1 left, 2 right), and whether the
+    /// other one shows too.
+    side: Shared,
+    split: Shared,
     places: Shared,
     settings: Shared,
     toast: Shared,
     /// Files on the clipboard: { count, cut } ("Paste 2 items").
     clipboard: Shared,
+}
+
+/// A side's folder, as `rows1`, `nav1`... (left) and `rows2`... (right).
+struct SideOut {
+    rows: Shared,
+    nav: Shared,
+    sel: Shared,
+    status: Shared,
     /// The details view's group headers: { folders, files, files_size }
     /// when folders come first in a folder, else nil.
     groups: Shared,
 }
 
+impl SideOut {
+    fn new(host: &ScriptHost, side: usize) -> SideOut {
+        let name = |n: &str| format!("{n}{}", side + 1);
+        SideOut {
+            rows: host.shared(&name("rows"), empty_list()),
+            nav: host.shared(&name("nav"), Value::Nil),
+            sel: host.shared(
+                &name("sel"),
+                Value::record([
+                    ("ids", Value::record::<&str>([])),
+                    ("count", Value::from(0.0)),
+                    ("focus", Value::from(0.0)),
+                ]),
+            ),
+            status: host.shared(&name("status"), Value::record::<&str>([])),
+            groups: host.shared(&name("groups"), Value::Nil),
+        }
+    }
+}
+
 pub struct App {
     pub tabs: Vec<Tab>,
     pub active: usize,
+    /// The side the active tab is on: 0 left, 1 right.
+    side: usize,
+    /// Split view: the tab on the other side (its id), and the tab made to
+    /// fill it, which goes when the split does.
+    split: Option<u64>,
+    split_made: Option<u64>,
+    /// Quick Look is open: the selection is previewed large.
+    quick: bool,
     pub settings: Settings,
     settings_path: PathBuf,
     next_id: u64,
@@ -213,9 +251,10 @@ pub struct App {
     icons: Icons,
     pub thumbs: Thumbs,
     preview: Preview,
-    pub sizes: Sizes,
+    /// Folder sizes for each side.
+    sizes: [Sizes; 2],
     pub tasks: TaskSpawner,
-    watcher: Option<(PathBuf, pane_fs::Watcher)>,
+    watchers: [Option<(PathBuf, pane_fs::Watcher)>; 2],
     watch_tx: UnboundedSender<(PathBuf, pane_fs::Changes)>,
     /// Where the tabs closed lately were, latest last (Ctrl+Shift+T).
     closed: Vec<Location>,
@@ -238,17 +277,9 @@ impl App {
         let out = Out {
             tabs: host.shared("tabs", empty_list()),
             active: host.shared("active", 1.0),
-            rows: host.shared("rows", empty_list()),
-            nav: host.shared("nav", Value::Nil),
-            sel: host.shared(
-                "sel",
-                Value::record([
-                    ("ids", Value::record::<&str>([])),
-                    ("count", Value::from(0.0)),
-                    ("focus", Value::from(0.0)),
-                ]),
-            ),
-            status: host.shared("status", Value::record::<&str>([])),
+            sides: [SideOut::new(host, 0), SideOut::new(host, 1)],
+            side: host.shared("side", 1.0),
+            split: host.shared("split", Value::from(false)),
             places: host.shared("places", Value::Nil),
             settings: host.shared("settings", json_to_value(&settings.to_json())),
             toast: host.shared("toast", Value::Nil),
@@ -256,7 +287,6 @@ impl App {
                 "clipboard",
                 Value::record([("count", Value::from(0.0)), ("cut", Value::from(false))]),
             ),
-            groups: host.shared("groups", Value::Nil),
         };
         let (icons, icon_loop) = Icons::start(host.clone());
         tasks.spawn(icon_loop);
@@ -264,7 +294,9 @@ impl App {
         tasks.spawn(thumb_loop);
         let (preview, preview_loop) = Preview::start(host.clone());
         tasks.spawn(preview_loop);
-        let (sizes, sizes_loop) = Sizes::start(host);
+        let (sizes1, sizes_loop) = Sizes::start(host, "sizes1");
+        tasks.spawn(sizes_loop);
+        let (sizes2, sizes_loop) = Sizes::start(host, "sizes2");
         tasks.spawn(sizes_loop);
         let (watch_tx, watch_rx) = unbounded();
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\"));
@@ -280,7 +312,7 @@ impl App {
         };
         let first = start.map(Location::Folder).unwrap_or_else(|| start_location(&settings, &home));
         let view = settings.default_view.clone();
-        let (tabs, active) = match restored {
+        let (tabs, active, split, side) = match restored {
             Some(s) => {
                 let tabs: Vec<Tab> = s
                     .tabs
@@ -294,14 +326,19 @@ impl App {
                     })
                     .collect();
                 let active = s.active.min(tabs.len() - 1);
-                (tabs, active)
+                let split = s.split.filter(|i| *i != active).and_then(|i| tabs.get(i)).map(|t| t.id);
+                (tabs, active, split, usize::from(split.is_some() && s.active_right))
             }
-            None => (vec![Tab::new(1, first, &view)], 0),
+            None => (vec![Tab::new(1, first, &view)], 0, None, 0),
         };
         let next_id = tabs.len() as u64 + 1;
         let app = Rc::new(RefCell::new(App {
             tabs,
             active,
+            side,
+            split,
+            split_made: None,
+            quick: false,
             settings,
             settings_path,
             next_id,
@@ -309,9 +346,9 @@ impl App {
             icons,
             thumbs,
             preview,
-            sizes,
+            sizes: [sizes1, sizes2],
             tasks: tasks.clone(),
-            watcher: None,
+            watchers: [None, None],
             watch_tx,
             bin: crate::bin::Bin::default(),
             closed: Vec::new(),
@@ -329,15 +366,22 @@ impl App {
             ));
         }
         tasks.spawn(watch_loop(app.clone(), watch_rx));
-        let done = app.borrow().sizes.take_done();
-        if let Some(rx) = done {
-            tasks.spawn(sizes_done_loop(app.clone(), rx));
+        for side in 0..2 {
+            let done = app.borrow().sizes[side].take_done();
+            if let Some(rx) = done {
+                tasks.spawn(sizes_done_loop(app.clone(), side, rx));
+            }
         }
         tasks.spawn(midnight_loop(app.clone()));
         tasks.spawn(places_loop(app.clone()));
         tasks.spawn(crate::bin::bin_loop(app.clone()));
         publish_tabs(&app);
+        publish_side(&app);
         load(&app, active, false);
+        let other = app.borrow().other();
+        if let Some(i) = other {
+            load(&app, i, false);
+        }
         app
     }
 
@@ -360,7 +404,74 @@ impl App {
                 }
             })
             .collect();
-        Session { tabs, active: self.active }
+        Session { tabs, active: self.active, split: self.other(), active_right: self.other().is_some() && self.side == 1 }
+    }
+
+    /// The tab on the other side of a split.
+    pub fn other(&self) -> Option<usize> {
+        let id = self.split?;
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// The folder on the other side, if files can go there.
+    pub fn other_folder(&self) -> Option<PathBuf> {
+        match &self.tabs[self.other()?].history.current {
+            Location::Folder(p) if pane_fs::zip::split(p).is_none() => Some(p.clone()),
+            _ => None,
+        }
+    }
+
+    /// The side tab `index` is on, if it's on screen.
+    fn shown(&self, index: usize) -> Option<usize> {
+        if index == self.active {
+            Some(self.side)
+        } else {
+            (self.other() == Some(index)).then_some(1 - self.side)
+        }
+    }
+
+    /// The tab on `side`, if one is.
+    fn tab_on(&self, side: usize) -> Option<usize> {
+        if side == self.side { Some(self.active) } else { self.other() }
+    }
+
+    /// Whether either side shows `place`.
+    pub fn shows(&self, place: &Location) -> bool {
+        (0..2).filter_map(|s| self.tab_on(s)).any(|i| self.tabs[i].history.current == *place)
+    }
+
+    pub fn invalidate_sizes(&self, paths: &[PathBuf]) {
+        for s in &self.sizes {
+            s.invalidate(paths);
+        }
+    }
+
+    /// Makes tab `i` the active one. The one on the other side already:
+    /// the sides trade places, neither moves.
+    fn activate(&mut self, i: usize) {
+        if self.other() == Some(i) {
+            self.split = Some(self.tabs[self.active].id);
+            self.side = 1 - self.side;
+        }
+        self.active = i;
+    }
+
+    /// After tabs went: a side whose tab is gone closes, as does one whose
+    /// tab is now the active one.
+    fn settle(&mut self) {
+        match self.other() {
+            None => self.split = None,
+            Some(i) if i == self.active => {
+                self.split = None;
+                self.side = 1 - self.side;
+            }
+            Some(_) => {}
+        }
+        if self.split.is_none() {
+            let off = 1 - self.side;
+            self.sizes[off].clear();
+            self.watchers[off] = None;
+        }
     }
 
     pub fn tab(&self) -> &Tab {
@@ -486,23 +597,24 @@ fn rebuild_rows(app: &AppRef, index: usize) {
         tab.rows = Value::List(Rc::from(rows));
         show_filtered(tab);
     }
-    if index == app.borrow().active {
-        publish_rows(app);
+    let side = app.borrow().shown(index);
+    if let Some(side) = side {
+        publish_rows(app, side);
     }
 }
 
 /// Sorted by Size, a folder's subfolders go by what's inside them once
 /// sizes.rs knows every one (a listing sees folders as 0 bytes).
-fn sort_by_folder_sizes(app: &AppRef) {
+fn sort_by_folder_sizes(app: &AppRef, side: usize) {
     let index = {
         let mut a = app.borrow_mut();
-        let index = a.active;
+        let Some(index) = a.tab_on(side) else { return };
         let tab = &a.tabs[index];
         let Location::Folder(dir) = &tab.history.current else { return };
         if tab.sort != SortKey::Size || tab.loading {
             return;
         }
-        let Some(known) = a.sizes.known(dir) else { return };
+        let Some(known) = a.sizes[side].known(dir) else { return };
         let opts = a.sort_options(&a.tabs[index]);
         let tab = &mut a.tabs[index];
         tab.unfilter();
@@ -523,17 +635,21 @@ fn sort_by_folder_sizes(app: &AppRef) {
 
 /// As subfolder sizes arrive: a selection holding folders shows its new
 /// total, and once all are known a Size sort puts them in order.
-async fn sizes_done_loop(app: AppRef, mut rx: UnboundedReceiver<(PathBuf, bool)>) {
+async fn sizes_done_loop(app: AppRef, side: usize, mut rx: UnboundedReceiver<(PathBuf, bool)>) {
     while let Some((_, first)) = rx.next().await {
         let mut done = first;
         while let Ok((_, more)) = rx.try_recv() {
             done |= more;
         }
         if done {
-            sort_by_folder_sizes(&app);
+            sort_by_folder_sizes(&app, side);
         }
-        if selection_summary(&app.borrow()).folders > 0 {
-            publish_selection(&app);
+        let folders = {
+            let a = app.borrow();
+            a.tab_on(side).map_or(0, |i| selection_summary(&a, side, i).folders)
+        };
+        if folders > 0 {
+            publish_selection_on(&app, side);
         }
     }
 }
@@ -579,9 +695,10 @@ pub fn load(app: &AppRef, index: usize, keep_selection: bool) {
         }
         (tab.generation, tab.id, tab.history.current.clone(), opts)
     };
-    if index == app.borrow().active {
-        publish_nav(app);
-        ensure_watch(app);
+    let side = app.borrow().shown(index);
+    if let Some(side) = side {
+        publish_nav(app, side);
+        ensure_watch(app, side);
     }
     publish_tabs(app);
 
@@ -685,9 +802,10 @@ pub fn load(app: &AppRef, index: usize, keep_selection: bool) {
                 }
             }
         };
-        if index == app.borrow().active {
-            publish_rows(&app);
-            publish_nav(&app);
+        let side = app.borrow().shown(index);
+        if let Some(side) = side {
+            publish_rows(&app, side);
+            publish_nav(&app, side);
             if let Some(took) = took {
                 eprintln!(
                     "[pane] {}: {count} items · listed in {:.1} ms · published in {:.1} ms",
@@ -728,8 +846,9 @@ fn show_early(app: &AppRef, index: usize, location: &Location, listing: Listing)
             a.icons.request_entries(folder, &a.tabs[index].entries, &keys, size);
         }
     }
-    if index == app.borrow().active {
-        publish_rows(app);
+    let side = app.borrow().shown(index);
+    if let Some(side) = side {
+        publish_rows(app, side);
         eprintln!(
             "[pane] {}: first {} rows · listed in {:.1} ms · published in {:.1} ms",
             location.address(),
@@ -1100,12 +1219,18 @@ pub fn refresh(app: &AppRef) {
     load(app, i, true);
 }
 
-/// Reads the active tab's place again, keeping what's selected (after an
-/// operation or a new sort). Sizes known stay, unless the watcher or the
-/// operation said they changed.
+/// Reads what's on screen again (both sides of a split), keeping what's
+/// selected, after an operation. Sizes known stay, unless the watcher or
+/// the operation said they changed.
 pub fn reload(app: &AppRef) {
-    let i = app.borrow().active;
+    let (i, other) = {
+        let a = app.borrow();
+        (a.active, a.other())
+    };
     load(app, i, true);
+    if let Some(other) = other {
+        load(app, other, true);
+    }
 }
 
 /// A typed address. Unknown places get a message instead of a step.
@@ -1231,6 +1356,7 @@ pub fn close_tab(app: &AppRef, i: usize) -> bool {
         if a.active > i || a.active >= a.tabs.len() {
             a.active = a.active.saturating_sub(1);
         }
+        a.settle();
     }
     show_active(app);
     true
@@ -1260,7 +1386,7 @@ pub fn duplicate_tab(app: &AppRef, i: usize) {
         let mut a = app.borrow_mut();
         let Some(tab) = a.tabs.get(i) else { return };
         let at = tab.history.current.clone();
-        a.active = i;
+        a.activate(i);
         at
     };
     new_tab_at(app, at, true);
@@ -1284,6 +1410,7 @@ pub fn close_other_tabs(app: &AppRef, i: usize, right_only: bool) {
         }
         a.active = if right_only { i } else { 0 };
         a.tabs = kept;
+        a.settle();
     }
     show_active(app);
 }
@@ -1298,14 +1425,98 @@ pub fn invert_selection(app: &AppRef) {
     publish_selection(app);
 }
 
-pub fn switch_tab(app: &AppRef, i: usize) {
+/// Opens or closes the split view (Ctrl+\). It opens with this folder on
+/// both sides; the tab made for that closes with it.
+pub fn toggle_split(app: &AppRef) {
+    let opened = {
+        let mut a = app.borrow_mut();
+        if let Some(other) = a.other() {
+            if a.split_made == Some(a.tabs[other].id) {
+                let gone = a.tabs.remove(other);
+                remember_closed(&mut a, gone);
+                if a.active > other {
+                    a.active -= 1;
+                }
+            }
+            a.split = None;
+            a.split_made = None;
+            a.settle();
+            None
+        } else {
+            let id = a.next_id;
+            a.next_id += 1;
+            let now = a.tab();
+            // The Overview is one page: beside it, the home folder.
+            let at = match &now.history.current {
+                Location::Overview => Location::Folder(a.home.clone()),
+                here => here.clone(),
+            };
+            let mut tab = Tab::new(id, at, &now.view);
+            tab.sort = now.sort;
+            tab.descending = now.descending;
+            let at = a.active + 1;
+            a.tabs.insert(at, tab);
+            // This folder on the left, the new one on the right.
+            a.side = 0;
+            a.split = Some(id);
+            a.split_made = Some(id);
+            Some(at)
+        }
+    };
+    show_active(app);
+    if let Some(i) = opened {
+        load(app, i, false);
+    }
+}
+
+/// Moves to `side` of a split: the keyboard, the toolbar and the commands
+/// act there from now on.
+pub fn focus_side(app: &AppRef, side: usize) {
     {
         let mut a = app.borrow_mut();
+        let Some(other) = a.other().filter(|_| side != a.side) else { return };
+        a.activate(other);
+    }
+    publish_tabs(app);
+    publish_side(app);
+    publish_selection(app);
+}
+
+/// Closes `side` of a split; the other one gets the window.
+pub fn close_side(app: &AppRef, side: usize) {
+    if app.borrow().other().is_none() {
+        return;
+    }
+    focus_side(app, 1 - side);
+    toggle_split(app);
+}
+
+/// Quick Look opens or closes.
+pub fn quick_look(app: &AppRef, on: bool) {
+    app.borrow_mut().quick = on;
+    update_preview(app);
+}
+
+fn publish_side(app: &AppRef) {
+    let a = app.borrow();
+    a.out.side.set(Value::from((a.side + 1) as f64));
+    a.out.split.set(Value::from(a.other().is_some()));
+}
+
+pub fn switch_tab(app: &AppRef, i: usize) {
+    let side = {
+        let a = app.borrow();
         if i >= a.tabs.len() || i == a.active {
             return;
         }
-        a.active = i;
+        a.shown(i)
+    };
+    // On the other side already: go there.
+    if let Some(side) = side {
+        focus_side(app, side);
+        return;
     }
+    app.borrow_mut().active = i;
     show_active(app);
     // Fresh contents, keeping what was selected.
     load(app, i, true);
@@ -1325,9 +1536,11 @@ pub fn cycle_tab(app: &AppRef, by: isize) {
 /// (a tab reopened from last session, shown for the first time).
 fn show_active(app: &AppRef) {
     publish_tabs(app);
-    publish_rows(app);
-    publish_nav(app);
-    ensure_watch(app);
+    let side = app.borrow().side;
+    publish_rows(app, side);
+    publish_nav(app, side);
+    publish_side(app);
+    ensure_watch(app, side);
     let (never_listed, i) = {
         let a = app.borrow();
         (a.tab().generation == 0, a.active)
@@ -1439,7 +1652,8 @@ pub fn sort_by(app: &AppRef, key: SortKey) {
             tab.descending = matches!(key, SortKey::Modified | SortKey::Size);
         }
     }
-    reload(app);
+    let i = app.borrow().active;
+    load(app, i, true);
 }
 
 pub fn set_view(app: &AppRef, view: &str) {
@@ -1450,7 +1664,8 @@ pub fn set_view(app: &AppRef, view: &str) {
         let mut a = app.borrow_mut();
         a.tab_mut().view = view.into();
     }
-    publish_nav(app);
+    let side = app.borrow().side;
+    publish_nav(app, side);
     // The grid wants bigger icons: ask for those of what is shown.
     if view == "grid" {
         let a = app.borrow();
@@ -1662,7 +1877,6 @@ pub fn unpin(app: &AppRef, path: &str) {
 
 // ---------------------------------------------------------------- watching
 
-/// Watches the active tab's folder (and only it).
 /// Whether `path` is inside a zip file (not the zip file itself): a
 /// read-only folder of the archive's.
 pub fn in_zip(path: &Path) -> bool {
@@ -1684,18 +1898,20 @@ pub fn extract_from_zip(path: &Path) -> Result<PathBuf, String> {
     pane_fs::zip::extract(&archive, &inner, &dir).map_err(|e| format!("Couldn't take {} out of the zip: {e}", inner))
 }
 
-fn ensure_watch(app: &AppRef) {
+/// Watches the folder on `side` (and only it).
+fn ensure_watch(app: &AppRef, side: usize) {
     let mut a = app.borrow_mut();
-    let wanted = match &a.tab().history.current {
+    let Some(index) = a.tab_on(side) else { return };
+    let wanted = match &a.tabs[index].history.current {
         // A zip's folders aren't on disk to watch.
         Location::Folder(p) if pane_fs::zip::split(p).is_some() => None,
         Location::Folder(p) => Some(p.clone()),
         Location::ThisPc | Location::Overview | Location::Search { .. } | Location::RecycleBin => None,
     };
-    if a.watcher.as_ref().map(|(p, _)| p) == wanted.as_ref() {
+    if a.watchers[side].as_ref().map(|(p, _)| p) == wanted.as_ref() {
         return;
     }
-    a.watcher = None;
+    a.watchers[side] = None;
     if let Some(path) = wanted {
         let tx = a.watch_tx.clone();
         let sent = path.clone();
@@ -1706,36 +1922,41 @@ fn ensure_watch(app: &AppRef) {
         if let Ok(w) = pane_fs::watch_tree(&path, subtree, move |changes| {
             let _ = tx.unbounded_send((sent.clone(), changes));
         }) {
-            a.watcher = Some((path, w));
+            a.watchers[side] = Some((path, w));
         }
     }
 }
 
-/// Re-lists the active folder when its own items change on disk, and
+/// Re-lists a folder on screen when its own items change on disk, and
 /// counts or measures again the subfolders whose insides changed, at most
 /// every 250 ms.
 async fn watch_loop(app: AppRef, mut rx: UnboundedReceiver<(PathBuf, pane_fs::Changes)>) {
     while let Some((path, first)) = rx.next().await {
         zgx::timer::sleep(Duration::from_millis(250)).await;
-        // Gather the burst that came meanwhile (a copy of many files).
-        let mut changes = first;
+        // Gather the burst that came meanwhile (a copy of many files),
+        // folder by folder: each side of a split watches its own.
+        let mut bursts = vec![(path, first)];
         while let Ok((p, more)) = rx.try_recv() {
-            if p == path {
-                changes.merge(more);
+            match bursts.iter_mut().find(|(q, _)| *q == p) {
+                Some((_, changes)) => changes.merge(more),
+                None => bursts.push((p, more)),
             }
         }
-        let (is_active_folder, i) = {
-            let a = app.borrow();
-            (a.tab().history.current == Location::Folder(path.clone()), a.active)
-        };
-        if !is_active_folder {
-            continue;
-        }
-        if changes.direct || changes.overflow {
-            load(&app, i, true);
-        }
-        if !changes.counts.is_empty() || !changes.sizes.is_empty() || changes.overflow {
-            app.borrow().sizes.changed(&path, &changes.counts, &changes.sizes, changes.overflow);
+        for (path, changes) in bursts {
+            let here = Location::Folder(path.clone());
+            for side in 0..2 {
+                let index = {
+                    let a = app.borrow();
+                    a.tab_on(side).filter(|i| a.tabs[*i].history.current == here)
+                };
+                let Some(i) = index else { continue };
+                if changes.direct || changes.overflow {
+                    load(&app, i, true);
+                }
+                if !changes.counts.is_empty() || !changes.sizes.is_empty() || changes.overflow {
+                    app.borrow().sizes[side].changed(&path, &changes.counts, &changes.sizes, changes.overflow);
+                }
+            }
         }
     }
 }
@@ -1865,15 +2086,19 @@ fn recycle_value(info: Option<(u64, u64)>, shown: bool) -> Value {
 
 fn publish_tabs(app: &AppRef) {
     let a = app.borrow();
+    let other = a.other();
     let tabs: Vec<Value> = a
         .tabs
         .iter()
-        .map(|t| {
+        .enumerate()
+        .map(|(i, t)| {
             Value::record([
                 ("id", Value::from(t.id as f64)),
                 ("title", Value::from(t.history.current.title().as_str())),
                 ("path", Value::from(t.history.current.to_ui().as_str())),
                 ("loading", Value::from(t.loading)),
+                // On the other side of a split.
+                ("beside", Value::from(other == Some(i))),
             ])
         })
         .collect();
@@ -1883,46 +2108,46 @@ fn publish_tabs(app: &AppRef) {
     schedule_session_save(app);
 }
 
-fn publish_rows(app: &AppRef) {
+fn publish_rows(app: &AppRef, side: usize) {
     let a = app.borrow();
-    a.out.rows.set(a.tab().rows.clone());
-    publish_groups(&a);
+    let Some(i) = a.tab_on(side) else { return };
+    a.out.sides[side].rows.set(a.tabs[i].rows.clone());
+    publish_groups(&a, side, i);
     drop(a);
-    request_sizes(app);
-    publish_selection(app);
+    request_sizes(app, side, i);
+    publish_selection_on(app, side);
     // Sizes already known (a refresh of a measured folder): in order now.
-    sort_by_folder_sizes(app);
+    sort_by_folder_sizes(app, side);
 }
 
 /// Folders and files as two groups in details view, when folders come
 /// first in a folder (not search results, This PC or the Overview).
-fn publish_groups(a: &App) {
-    let tab = a.tab();
+fn publish_groups(a: &App, side: usize, index: usize) {
+    let tab = &a.tabs[index];
     let grouped = a.settings.folders_first
         && matches!(tab.history.current, Location::Folder(_))
         && !tab.entries.is_empty()
         && !tab.loading;
     if !grouped {
-        a.out.groups.set(Value::Nil);
+        a.out.sides[side].groups.set(Value::Nil);
         return;
     }
     let folders = tab.entries.iter().filter(|e| e.is_dir).count();
     let files = tab.entries.len() - folders;
     let file_bytes: u64 = tab.entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
-    a.out.groups.set(Value::record([
+    a.out.sides[side].groups.set(Value::record([
         ("folders", Value::from(folders as f64)),
         ("files", Value::from(files as f64)),
         ("files_size", Value::from(pane_fs::format_size(file_bytes).as_str())),
     ]));
 }
 
-/// Sizes of the active tab's subfolders, worked out in the background
+/// Sizes of the subfolders on `side` (tab `i`), worked out in the background
 /// (sizes.rs): in folders on local drives, when the setting is on.
-fn request_sizes(app: &AppRef) {
+fn request_sizes(app: &AppRef, side: usize, i: usize) {
     let mut a = app.borrow_mut();
-    let i = a.active;
     let fresh = std::mem::take(&mut a.tabs[i].fresh);
-    let tab = a.tab();
+    let tab = &a.tabs[i];
     let folder = match &tab.history.current {
         Location::Folder(dir)
             if a.settings.folder_sizes
@@ -1933,19 +2158,20 @@ fn request_sizes(app: &AppRef) {
             dir
         }
         _ => {
-            a.sizes.clear();
+            a.sizes[side].clear();
             return;
         }
     };
     let entries = tab.all_entries();
     let names: Vec<String> = entries.iter().filter(|e| e.is_dir).map(|e| e.name.clone()).collect();
     let file_bytes = entries.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
-    a.sizes.measure(folder, names, file_bytes, fresh);
+    a.sizes[side].measure(folder, names, file_bytes, fresh);
 }
 
-fn publish_nav(app: &AppRef) {
+fn publish_nav(app: &AppRef, side: usize) {
     let a = app.borrow();
-    let tab = a.tab();
+    let Some(i) = a.tab_on(side) else { return };
+    let tab = &a.tabs[i];
     let crumbs: Vec<Value> = tab
         .history
         .current
@@ -1957,7 +2183,7 @@ fn publish_nav(app: &AppRef) {
         .collect();
     let sort = sort_name(tab.sort);
     let location = &tab.history.current;
-    a.out.nav.set(Value::record([
+    a.out.sides[side].nav.set(Value::record([
         ("can_back", Value::from(tab.history.can_back())),
         ("can_forward", Value::from(tab.history.can_forward())),
         ("can_up", Value::from(location.parent().is_some())),
@@ -1997,8 +2223,14 @@ fn publish_nav(app: &AppRef) {
 }
 
 fn publish_selection(app: &AppRef) {
+    let side = app.borrow().side;
+    publish_selection_on(app, side);
+}
+
+fn publish_selection_on(app: &AppRef, side: usize) {
     let a = app.borrow();
-    let tab = a.tab();
+    let Some(i) = a.tab_on(side) else { return };
+    let tab = &a.tabs[i];
     let ids: Vec<(Rc<str>, Value)> = tab
         .selection
         .indices()
@@ -2006,8 +2238,8 @@ fn publish_selection(app: &AppRef) {
         .map(|e| (Rc::from(e.name.as_str()), Value::from(true)))
         .collect();
     let focus = tab.selection.focus().map_or(0.0, |f| (f + 1) as f64);
-    let summary = selection_summary(&a);
-    a.out.sel.set(Value::record([
+    let summary = selection_summary(&a, side, i);
+    a.out.sides[side].sel.set(Value::record([
         ("ids", Value::record(ids)),
         ("count", Value::from(tab.selection.len() as f64)),
         ("focus", Value::from(focus)),
@@ -2015,10 +2247,13 @@ fn publish_selection(app: &AppRef) {
         ("folders", Value::from(summary.folders as f64)),
         ("size", summary.size.map_or(Value::from(""), |b| Value::from(pane_fs::format_size(b).as_str()))),
     ]));
-    a.out.status.set(status_value(&a));
+    a.out.sides[side].status.set(status_value(&a, side, i));
+    let active = side == a.side;
     drop(a);
-    update_preview(app);
-    refresh_clipboard(app);
+    if active {
+        update_preview(app);
+        refresh_clipboard(app);
+    }
 }
 
 /// How many files and folders are selected, and their total size (in a
@@ -2029,15 +2264,15 @@ struct SelectionSummary {
     size: Option<u64>,
 }
 
-fn selection_summary(a: &App) -> SelectionSummary {
-    let tab = a.tab();
+fn selection_summary(a: &App, side: usize, index: usize) -> SelectionSummary {
+    let tab = &a.tabs[index];
     let selected: Vec<&Entry> = tab.selection.indices().filter_map(|i| tab.entries.get(i)).collect();
     let files: Vec<&&Entry> = selected.iter().filter(|e| !e.is_dir).collect();
     let file_bytes: u64 = files.iter().map(|e| e.size).sum();
     let size = match &tab.history.current {
         Location::Folder(dir) => {
             let folder_bytes: Option<u64> =
-                selected.iter().filter(|e| e.is_dir).map(|e| a.sizes.bytes_of(dir, &e.name)).sum();
+                selected.iter().filter(|e| e.is_dir).map(|e| a.sizes[side].bytes_of(dir, &e.name)).sum();
             match folder_bytes {
                 Some(b) if !selected.is_empty() => Some(file_bytes + b),
                 // A folder not measured yet: the files alone, as before.
@@ -2065,11 +2300,11 @@ pub fn refresh_clipboard(app: &AppRef) {
     ]));
 }
 
-/// Shows the selection in the preview pane, if it's open: one item, or how
-/// many are selected.
+/// Shows the selection in the preview pane or Quick Look, if one is open:
+/// one item, or how many are selected.
 fn update_preview(app: &AppRef) {
     let a = app.borrow();
-    if !a.settings.preview_pane {
+    if !a.settings.preview_pane && !a.quick {
         a.preview.clear();
         return;
     }
@@ -2090,7 +2325,7 @@ fn update_preview(app: &AppRef) {
         }
         n => preview::Target::Many(n),
     };
-    a.preview.show(target, a.settings.preview_max_kb);
+    a.preview.show(target, a.settings.preview_max_kb, a.quick);
 }
 
 fn preview_item(tab: &Tab, i: usize) -> Option<preview::Item> {
@@ -2121,8 +2356,8 @@ fn preview_item(tab: &Tab, i: usize) -> Option<preview::Item> {
 
 /// The footer's selection cell: `{ items, selected, size }` ("14 items",
 /// "3 selected", "13 KB"; "" when not shown).
-fn status_value(a: &App) -> Value {
-    let tab = a.tab();
+fn status_value(a: &App, side: usize, index: usize) -> Value {
+    let tab = &a.tabs[index];
     let n = tab.entries.len();
     let items = match (&tab.history.current, tab.loading) {
         (Location::Search { .. }, true) => format!("Searching… {n} found"),
@@ -2137,7 +2372,7 @@ fn status_value(a: &App) -> Value {
     let (selected_text, size) = if selected == 0 {
         (String::new(), String::new())
     } else {
-        (format!("{selected} selected"), selection_summary(a).size.map(pane_fs::format_size).unwrap_or_default())
+        (format!("{selected} selected"), selection_summary(a, side, index).size.map(pane_fs::format_size).unwrap_or_default())
     };
     Value::record([
         ("items", Value::from(items.as_str())),
@@ -2260,7 +2495,8 @@ pub fn filter(app: &AppRef, text: &str) {
         }
         show_filtered(tab);
     }
-    publish_rows(app);
+    let side = app.borrow().side;
+    publish_rows(app, side);
 }
 
 /// Runs tab `index`'s search, streaming matches into it as they're found.
@@ -2283,8 +2519,9 @@ fn start_search(app: &AppRef, index: usize, generation: u64, tab_id: u64, root: 
         tab.error = None;
         (opts, cancel)
     };
-    if index == app.borrow().active {
-        publish_rows(app);
+    let side = app.borrow().shown(index);
+    if let Some(side) = side {
+        publish_rows(app, side);
     }
     let (tx, mut rx) = unbounded::<search::Event>();
     {
@@ -2353,10 +2590,11 @@ fn start_search(app: &AppRef, index: usize, generation: u64, tab_id: u64, root: 
                     }
                 }
             }
-            if index == app.borrow().active {
-                publish_rows(&app);
+            let side = app.borrow().shown(index);
+            if let Some(side) = side {
+                publish_rows(&app, side);
                 if done {
-                    publish_nav(&app);
+                    publish_nav(&app, side);
                 }
             }
             if done {

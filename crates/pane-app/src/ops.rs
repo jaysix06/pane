@@ -17,6 +17,7 @@ use zgx_script::{ScriptHost, Shared, Value};
 
 use crate::app::{self, AppRef};
 use crate::nav::Location;
+use crate::undo::{self, Back};
 
 pub type OpsRef = Rc<RefCell<Ops>>;
 
@@ -63,6 +64,9 @@ pub struct Ops {
     running: Vec<Running>,
     next: u64,
     cut_set: Option<(PathBuf, Vec<String>)>,
+    /// What can be undone, latest last; the UI hears the latest's label.
+    history: Vec<undo::Entry>,
+    undo: Shared,
 }
 
 impl Ops {
@@ -75,6 +79,8 @@ impl Ops {
             running: Vec::new(),
             next: 1,
             cut_set: None,
+            history: Vec::new(),
+            undo: host.shared("undo", Value::Nil),
         }))
     }
 }
@@ -87,9 +93,16 @@ fn count(n: usize, one: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
 }
 
+type Then = Option<Box<dyn FnOnce(&OpOutcome)>>;
+
 /// Runs `op` on a thread, showing it in the panel; `then` runs on the UI
-/// thread when it ends.
-pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str, then: Option<Box<dyn FnOnce(&OpOutcome)>>) {
+/// thread when it ends. What it did can be undone.
+pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str, then: Then) {
+    run_op(ops, app, op, label, kind, true, then);
+}
+
+/// `run`; an undo itself isn't kept to undo (`keep` false).
+fn run_op(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str, keep: bool, then: Then) {
     let control = Arc::new(Control::default());
     let id = {
         let mut o = ops.borrow_mut();
@@ -133,7 +146,7 @@ pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str
 
     enum Msg {
         Progress(OpProgress),
-        Done(Result<OpOutcome, String>),
+        Done(Result<OpOutcome, String>, Option<undo::Entry>),
     }
     let touched = touched(&op);
     // Into the bin, or out of it for good: the bin is read again after.
@@ -144,10 +157,14 @@ pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str
         .name("pane-fileop".into())
         .spawn(move || {
             let ptx = tx.clone();
+            let there = if keep { undo::already_there(&op) } else { Vec::new() };
+            // The bin stamps an item as it lands; a second's slack for clocks.
+            let began = pane_fs::date::now_filetime().saturating_sub(10_000_000);
             let r = pane_shell::fileops::run_with(owner, &op, control, move |p| {
                 let _ = ptx.unbounded_send(Msg::Progress(p));
             });
-            let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.message())));
+            let back = r.as_ref().ok().filter(|_| keep).and_then(|out| undo::entry(&op, out, &there, began));
+            let _ = tx.unbounded_send(Msg::Done(r.map_err(|e| e.message()), back));
         })
         .expect("file operation thread");
 
@@ -163,7 +180,10 @@ pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str
                     }
                     publish(&ops2);
                 }
-                Msg::Done(result) => {
+                Msg::Done(result, back) => {
+                    if let Some(back) = back {
+                        remember(&ops2, back);
+                    }
                     {
                         let mut o = ops2.borrow_mut();
                         if let Some(r) = o.running.iter_mut().find(|r| r.id == id) {
@@ -200,7 +220,7 @@ pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str
                     if let (Ok(out), Some(f)) = (&result, then.take()) {
                         f(out);
                     }
-                    app2.borrow().sizes.invalidate(&touched);
+                    app2.borrow().invalidate_sizes(&touched);
                     if bin_changed {
                         crate::bin::read(&app2);
                     }
@@ -216,6 +236,160 @@ pub fn run(ops: &OpsRef, app: &AppRef, op: Op, label: String, kind: &'static str
         zgx::timer::sleep(Duration::from_millis(if failed { 8000 } else { 2500 })).await;
         publish(&ops2);
     });
+}
+
+// ---------------------------------------------------------------- undo
+
+fn remember(ops: &OpsRef, entry: undo::Entry) {
+    {
+        let mut o = ops.borrow_mut();
+        o.history.push(entry);
+        let extra = o.history.len().saturating_sub(undo::KEEP);
+        o.history.drain(..extra);
+    }
+    publish_undo(ops);
+}
+
+fn publish_undo(ops: &OpsRef) {
+    let o = ops.borrow();
+    o.undo.set(o.history.last().map_or(Value::Nil, |e| Value::from(e.label.as_str())));
+}
+
+/// Ctrl+Z: takes back the last operation, as far as its items are still
+/// where it left them.
+pub fn undo(ops: &OpsRef, app: &AppRef) {
+    let Some(entry) = ops.borrow_mut().history.pop() else {
+        app.borrow().toast("Nothing to undo.");
+        return;
+    };
+    publish_undo(ops);
+    let undo::Entry { label, back } = entry;
+    // Says how it went: `missing` of the items weren't there any more.
+    let told = |app: &AppRef, missing: usize| {
+        let (app, label) = (app.clone(), label.clone());
+        move |out: &OpOutcome| {
+            if out.failed.is_empty() && !out.aborted {
+                app.borrow().toast(&undone(&label, missing));
+            }
+        }
+    };
+    let doing = format!("Undoing {label}");
+    match back {
+        Back::Move(items) => {
+            let all = items.len();
+            let items: Vec<_> = items.into_iter().filter(|(now, _)| now.symlink_metadata().is_ok()).collect();
+            if items.is_empty() {
+                return gone(app, &label);
+            }
+            for (_, was) in &items {
+                if let Some(dir) = was.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+            }
+            let then = told(app, all - items.len());
+            run_op(ops, app, Op::Put { items }, doing, "move", false, Some(Box::new(then)));
+        }
+        Back::Rename(now, name) => {
+            if now.symlink_metadata().is_err() {
+                return gone(app, &label);
+            }
+            let then = told(app, 0);
+            run_op(ops, app, Op::Rename { path: now, name }, doing, "rename", false, Some(Box::new(then)));
+        }
+        Back::Recycle(made) => {
+            let all = made.len();
+            let paths: Vec<_> = made.into_iter().filter(|p| p.symlink_metadata().is_ok()).collect();
+            if paths.is_empty() {
+                return gone(app, &label);
+            }
+            let then = told(app, all - paths.len());
+            run_op(ops, app, Op::Delete { paths, permanent: false }, doing, "delete", false, Some(Box::new(then)));
+        }
+        Back::RemoveFolder(dir) => {
+            // Refuses a folder with anything in it.
+            match std::fs::remove_dir(&dir) {
+                Ok(()) => {
+                    app.borrow().invalidate_sizes(&[dir]);
+                    app.borrow().toast(&undone(&label, 0));
+                    app::reload(app);
+                }
+                Err(_) if dir.symlink_metadata().is_err() => gone(app, &label),
+                Err(_) => app.borrow().toast(&format!("{} isn't empty any more, so it stays.", folder_name(&dir))),
+            }
+        }
+        Back::Restore(paths, began) => {
+            let (tx, rx) = futures_channel::oneshot::channel();
+            let wanted = paths.clone();
+            std::thread::spawn(move || {
+                let found = undo::in_bin(&pane_shell::recycle::list(), &wanted, began);
+                let mut failed = None;
+                let mut back = 0;
+                for item in &found {
+                    match pane_shell::recycle::restore(item) {
+                        Ok(_) => back += 1,
+                        Err(e) => failed = Some(format!("Couldn't restore {}: {e}", item.name())),
+                    }
+                }
+                let _ = tx.send((back, failed));
+            });
+            let app = app.clone();
+            let tasks = ops.borrow().tasks.clone();
+            tasks.spawn(async move {
+                let Ok((back, failed)) = rx.await else { return };
+                app.borrow().invalidate_sizes(&paths);
+                crate::bin::read(&app);
+                app::reload(&app);
+                match failed {
+                    Some(why) => app.borrow().toast(&why),
+                    None if back == 0 => gone(&app, &label),
+                    None => app.borrow().toast(&undone(&label, paths.len() - back)),
+                }
+            });
+        }
+    }
+}
+
+fn undone(label: &str, missing: usize) -> String {
+    match missing {
+        0 => format!("Undid the {label}."),
+        n => format!("Undid the {label}, except {} that couldn't be found.", count(n, "item")),
+    }
+}
+
+fn gone(app: &AppRef, label: &str) {
+    app.borrow().toast(&format!("Couldn't undo the {label}: what it left isn't there any more."));
+}
+
+/// Split view: sends the selection to the folder on the other side.
+pub fn to_other_side(ops: &OpsRef, app: &AppRef, copy: bool) {
+    let (paths, target) = {
+        let a = app.borrow();
+        (a.tab().selected_paths(), a.other_folder())
+    };
+    if in_recycle_bin(app) || app::showing_zip(app) && !copy {
+        app.borrow().toast(if in_recycle_bin(app) { IN_RECYCLE_BIN } else { READ_ONLY_ZIP });
+        return;
+    }
+    let Some(target) = target else {
+        app.borrow().toast("The other side isn't a folder that files can go to.");
+        return;
+    };
+    let paths: Vec<PathBuf> =
+        paths.into_iter().filter(|p| !target.starts_with(p) && p.parent() != Some(target.as_path())).collect();
+    if paths.is_empty() {
+        return;
+    }
+    let mut from = paths;
+    if app::showing_zip(app) {
+        match from.iter().map(|p| app::extract_from_zip(p)).collect() {
+            Ok(out) => from = out,
+            Err(e) => return app.borrow().toast(&e),
+        }
+    }
+    let verb = if copy { "Copying" } else { "Moving" };
+    let label = format!("{verb} {} to {}", count(from.len(), "item"), folder_name(&target));
+    let op = if copy { Op::Copy { from, to: target } } else { Op::Move { from, to: target } };
+    run(ops, app, op, label, if copy { "copy" } else { "move" }, None);
 }
 
 /// Pauses (`true`) or resumes operation `id`.
@@ -372,7 +546,7 @@ pub fn restore(app: &AppRef) {
         }
     }
     app::select_none(app);
-    app.borrow().sizes.invalidate(&restored);
+    app.borrow().invalidate_sizes(&restored);
     // The bin read again shows it (and the sidebar's count) without them.
     crate::bin::read(app);
     let a = app.borrow();
@@ -595,6 +769,8 @@ pub fn new_file(ops: &OpsRef, app: &AppRef, kind: &str) {
     let name = pane_shell::fileops::unique_file_name(&dir, stem, ext);
     match std::fs::File::create_new(dir.join(&name)) {
         Ok(_) => {
+            let made = dir.join(&name);
+            remember(ops, undo::Entry { label: format!("new file {name}"), back: Back::Recycle(vec![made]) });
             app::select_name_after_load(app, &name);
             request_rename(ops, &name);
             app::reload(app);
@@ -695,6 +871,7 @@ fn touched(op: &Op) -> Vec<PathBuf> {
         Op::Copy { to, .. } => vec![to.clone()],
         Op::Move { from, to } => from.iter().cloned().chain([to.clone()]).collect(),
         Op::Delete { paths, .. } | Op::Purge { paths } => paths.clone(),
+        Op::Put { items } => items.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect(),
         Op::Rename { path, .. } => vec![path.clone()],
         Op::NewFolder { parent, .. } => vec![parent.clone()],
     }

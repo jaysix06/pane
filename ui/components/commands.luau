@@ -124,6 +124,32 @@ end
 
 M.in_folder = in_folder
 
+function M.undo()
+	ui.invoke("undo")
+end
+
+-- Quick Look: what's selected, large, over the window. Not in the Recycle
+-- Bin, whose items can't be opened.
+function M.quick_look()
+	local n = state.nav:peek()
+	if n and not n.overview and not n.recycle and state.sel:peek().count > 0 then
+		state.quick:set(true)
+	end
+end
+
+-- In a split: the selection to the folder on the other side.
+function M.move_across()
+	if state.split:peek() and in_folder() and state.sel:peek().count > 0 then
+		ui.invoke("to_other_side", false)
+	end
+end
+
+function M.copy_across()
+	if state.split:peek() and in_folder() and state.sel:peek().count > 0 then
+		ui.invoke("to_other_side", true)
+	end
+end
+
 -- Rust asks a row to start renaming (a new folder, the menu's Rename).
 local last_request = 0
 ui.effect(function()

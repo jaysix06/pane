@@ -5,6 +5,15 @@ about it, then "## New", "## Changed", "## Fixed" with "- **Name.** What it
 does." items. The same text makes the GitHub release's notes. A version above
 the one being built isn't shown. -->
 
+# 1.1.0 unreleased
+
+Undo, two folders side by side, and a quick look inside files.
+
+## New
+- **Undo.** Ctrl+Z takes back the last move, copy, rename, delete to the Recycle Bin or new folder, up to 20 steps.
+- **Split view.** Two folders side by side: the split button above the files, or Ctrl+\. Tab goes to the other side, F6 moves the selection there and Shift+F6 copies it. Dragging works too.
+- **Quick Look.** Press Space to see a picture, text or code file large, without opening it. The arrow keys go through the folder, Space closes it.
+
 # 1.0.0 2026-12-22
 
 Pane in black and white, with everything redrawn in pixels and dither.

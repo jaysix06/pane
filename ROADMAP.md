@@ -2,6 +2,15 @@
 
 Where Pane is and what comes next. Latest release: **1.0.0** (black and white, pixel icons and dither, more of Explorer's commands, and a changelog after updates; 0.4.1: the sidebar runs up to the navigation bar and the command row shows the folder's name; 0.4.0 brought the Recycle Bin inside Pane, and Pane's own right-click menus; 0.3.0 brought drag-select, resizable columns and preview pane, item checkboxes, instant whole-drive search and zip browsing; 0.2.x brought Settings, folder search, session restore, the folder view redesign, and Milestone 6's polish and performance).
 
+**After 1.0.0 (not released):**
+
+- *Undo* (Ctrl+Z, the empty-space menu and More; `undo.rs`). The last 20 moves, copies, renames, deletes to the Recycle Bin and new files or folders. A copy or a new file is undone into the Recycle Bin, a new folder only if it's still empty, and an item that replaced or merged into another is left out. Forgotten when Pane closes. There is no redo.
+- *Split view* (Ctrl+\, the command row, the View menu). Each side is a tab, kept with the session. A bar over each side says where it is and which one is active; the address bar, commands and sidebar act on the active one. Tab changes side, F6 moves the selection across, Shift+F6 copies it (F5 stays Refresh), and the divider drags (a double click halves it). The preview pane steps aside while the view is split.
+- *Quick Look* (Space). The selected item large over the window: pictures develop from dither into their colours, text and code as in the preview pane. Arrows step through the folder, Enter opens, Space or Escape closes.
+- The Overview's legend takes two columns or one where three don't fit.
+- Checked on screen in the dev build: undoing a move, copy, rename, delete and new folder; F6, Shift+F6 and a drag across; both sides updating by themselves; Quick Look on a picture, text, code and a folder; Tab, the divider, Overview in a side, tabs with a split, the split after a restart, and Space and Ctrl+Z staying plain typing in the filter box. Not checked: undo between drives, and Quick Look on very large files.
+- Screen captures that read the window directly can show half-drawn frames while something animates. Desktop duplication (what the monitor gets) shows whole ones, so record animations with that.
+
 **In 1.0.0:**
 
 - *Live counts and sizes.* Each open folder is watched with its subfolders (`pane_fs::watch_tree`), so a folder emptied from outside reads "Empty" and size bars move without F5. Only the subfolders that changed are recounted (`sizes.rs`: `changed`, `invalidate`); Pane's own operations clear what they touched. F5 still re-measures everything. A selected folder's size is in the selection chip once known.

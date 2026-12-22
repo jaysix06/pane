@@ -44,6 +44,9 @@ pub enum Op {
     /// Overview's cleanup of temporary files, after Pane's own confirmation):
     /// what is in use is skipped.
     Purge { paths: Vec<PathBuf> },
+    /// Moves each item to an exact place, as (where it is, where it goes):
+    /// undoing a move. The folders it goes to must be there.
+    Put { items: Vec<(PathBuf, PathBuf)> },
 }
 
 /// Progress as Windows reports it: work done of total (units of its own).
@@ -59,6 +62,9 @@ pub struct OpOutcome {
     pub aborted: bool,
     /// Items it created (a new folder, a renamed item, copies), when known.
     pub created: Vec<PathBuf>,
+    /// What went where, as (it was, it is now): items copied, moved and
+    /// renamed, and what's inside them when Windows reports that.
+    pub moved: Vec<(PathBuf, PathBuf)>,
     /// Items that failed (with Windows' message), when known.
     pub failed: Vec<(PathBuf, String)>,
 }
@@ -107,6 +113,7 @@ struct Sink {
     report: Report,
     control: Arc<Control>,
     created: Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    moved: Arc<std::sync::Mutex<Vec<(PathBuf, PathBuf)>>>,
     failed: Arc<std::sync::Mutex<Vec<(PathBuf, String)>>>,
 }
 
@@ -135,6 +142,9 @@ impl Sink_Impl {
     fn post(&self, source: Ref<IShellItem>, result: HRESULT, created: Ref<IShellItem>) {
         if result.is_ok() {
             if let Some(p) = item_path(created) {
+                if let Some(was) = item_path(source) {
+                    self.moved.lock().unwrap().push((was, p.clone()));
+                }
                 self.created.lock().unwrap().push(p);
             }
         // After a cancel, the item in hand reports a failure: it isn't one.
@@ -263,10 +273,17 @@ pub fn run_with(
             fo.SetOwnerWindow(HWND(hwnd as *mut _))?;
         }
         let created = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let moved = Arc::new(std::sync::Mutex::new(Vec::new()));
         let failed = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink: IFileOperationProgressSink =
-            Sink { report: Arc::new(report), control: control.clone(), created: created.clone(), failed: failed.clone() }
-                .into();
+            Sink {
+                report: Arc::new(report),
+                control: control.clone(),
+                created: created.clone(),
+                moved: moved.clone(),
+                failed: failed.clone(),
+            }
+            .into();
         let cookie = fo.Advise(&sink)?;
 
         match op {
@@ -286,6 +303,12 @@ pub fn run_with(
                     if let Ok(item) = shell_item(p) {
                         fo.DeleteItem(&item, None)?;
                     }
+                }
+            }
+            Op::Put { items } => {
+                for (from, to) in items {
+                    let (Some(dir), Some(name)) = (to.parent(), to.file_name()) else { continue };
+                    fo.MoveItem(&shell_item(from)?, &shell_item(dir)?, &HSTRING::from(name), None)?;
                 }
             }
             Op::Rename { path, name } => {
@@ -310,7 +333,8 @@ pub fn run_with(
         drop(sink);
         let created = std::mem::take(&mut *created.lock().unwrap());
         let failed = std::mem::take(&mut *failed.lock().unwrap());
-        Ok(OpOutcome { aborted, created, failed })
+        let moved = std::mem::take(&mut *moved.lock().unwrap());
+        Ok(OpOutcome { aborted, created, moved, failed })
     }
 }
 
@@ -422,8 +446,16 @@ mod tests {
         run(0, &Op::Rename { path: sub.join("a.txt"), name: "b.txt".into() }, report.clone()).unwrap();
         assert!(sub.join("b.txt").exists() && !sub.join("a.txt").exists());
 
-        run(0, &Op::Move { from: vec![src.clone()], to: sub.clone() }, report.clone()).unwrap();
+        let out = run(0, &Op::Move { from: vec![src.clone()], to: sub.clone() }, report.clone()).unwrap();
         assert!(!src.exists() && sub.join("a.txt").exists());
+        let [(was, now)] = out.moved.as_slice() else { panic!("says what went where: {out:?}") };
+        assert!(was.ends_with("a.txt") && !was.ends_with("sub/a.txt") && now.ends_with("sub/a.txt"), "{out:?}");
+
+        // Back again, under another name.
+        let back = d.join("back.txt");
+        run(0, &Op::Put { items: vec![(sub.join("a.txt"), back.clone())] }, report.clone()).unwrap();
+        assert!(back.exists() && !sub.join("a.txt").exists());
+        std::fs::rename(&back, sub.join("a.txt")).unwrap();
 
         run(0, &Op::Delete { paths: vec![sub.join("a.txt")], permanent: true }, report.clone()).unwrap();
         assert!(!sub.join("a.txt").exists());

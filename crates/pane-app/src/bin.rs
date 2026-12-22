@@ -77,7 +77,7 @@ pub fn read(app: &AppRef) {
             if a.bin.folders != folders {
                 watch(&mut a.bin, folders);
             }
-            (std::mem::take(&mut a.bin.again), a.tab().history.current == Location::RecycleBin)
+            (std::mem::take(&mut a.bin.again), a.shows(&Location::RecycleBin))
         };
         app::refresh_places(&app);
         if on_screen {

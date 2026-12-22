@@ -60,6 +60,9 @@ local function tab_view(tab: state.Tab): Node
 			return if active:get() then "$accent.text" else "$text.secondary"
 		end,
 		on_click = on_tab("switch_tab"),
+		-- The one on the other side of a split is framed.
+		border = if tab.beside then 1 else 0,
+		border_color = "$border.strong",
 		-- Its own menu, as a browser's tabs have.
 		context_menu = function()
 			local entry, line = common.menu_entry, common.menu_line

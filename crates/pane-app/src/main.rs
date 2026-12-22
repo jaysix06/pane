@@ -19,6 +19,7 @@ mod settings;
 mod sizes;
 mod storage;
 mod thumbs;
+mod undo;
 mod updates;
 mod windows;
 
@@ -205,6 +206,19 @@ fn register_actions(host: &ScriptHost, app: &AppRef, window: zgx_desktop::Window
             a.borrow().toast("Couldn't open another window.");
         }
     });
+    // Split view: open or close it, go to a side (1 or 2), close a side.
+    on("toggle_split", |a, _| app::toggle_split(a));
+    on("focus_side", |a, arg| {
+        if let Some(side) = index_arg(arg).filter(|s| *s < 2) {
+            app::focus_side(a, side);
+        }
+    });
+    on("close_side", |a, arg| {
+        if let Some(side) = index_arg(arg).filter(|s| *s < 2) {
+            app::close_side(a, side);
+        }
+    });
+    on("quick_look", |a, arg| app::quick_look(a, matches!(arg, Value::Bool(true))));
     on("next_tab", |a, _| app::cycle_tab(a, 1));
     on("prev_tab", |a, _| app::cycle_tab(a, -1));
     {
@@ -382,6 +396,9 @@ fn register_ops_actions(host: &ScriptHost, app: &AppRef, ops: &ops::OpsRef) {
             ops::paste_to(o, a, dest);
         }
     });
+    on("undo", |a, o, _| ops::undo(o, a));
+    // The selection to the other side of a split: true copies, else moves.
+    on("to_other_side", |a, o, arg| ops::to_other_side(o, a, matches!(arg, Value::Bool(true))));
     // { permanent, confirmed }
     on("delete", |a, o, arg| ops::delete(o, a, flag(arg, "permanent"), flag(arg, "confirmed")));
     // { index, name }

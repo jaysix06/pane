@@ -26,6 +26,8 @@ use zgx_script::{ScriptHost, Shared, Value};
 
 /// The side previews are made at: sharp across the pane on a 200% display.
 const PIXELS: u32 = 768;
+/// And for Quick Look, which fills the window.
+const PIXELS_LARGE: u32 = 1920;
 /// Folders are counted up to this many items.
 const COUNT_LIMIT: usize = 100_000;
 
@@ -58,6 +60,7 @@ struct Job {
     dir: bool,
     picture: bool,
     max_bytes: usize,
+    pixels: u32,
 }
 
 enum Content {
@@ -114,13 +117,14 @@ impl Preview {
         (preview, finish)
     }
 
-    /// Shows `target`; `max_kb` caps how much of a text file is read.
-    pub fn show(&self, target: Target, max_kb: u32) {
+    /// Shows `target`; `max_kb` caps how much of a text file is read, and
+    /// `large` makes pictures for Quick Look.
+    pub fn show(&self, target: Target, max_kb: u32, large: bool) {
         let p = &self.0;
         let key = match &target {
             Target::Nothing => "-".to_string(),
             Target::Many(n) => format!("*{n}"),
-            Target::Item(item) => format!("{}|{}|{max_kb}", item.path.display(), item.modified),
+            Target::Item(item) => format!("{}|{}|{max_kb}|{large}", item.path.display(), item.modified),
         };
         if p.shown.borrow().as_deref() == Some(key.as_str()) {
             return;
@@ -145,6 +149,7 @@ impl Preview {
                     dir: item.dir,
                     picture: item.picture,
                     max_bytes: max_kb.max(1) as usize * 1024,
+                    pixels: if large { PIXELS_LARGE } else { PIXELS },
                 };
                 p.out.set(item_value(&item, None, Value::from("loading"), &[]));
                 *p.item.borrow_mut() = Some(item);
@@ -263,11 +268,11 @@ fn work(slot: &(Mutex<Option<Job>>, Condvar), done: &UnboundedSender<Done>) {
         let (items, content) = if job.dir {
             (Some(count_items(&job.path)), Content::Icon)
         } else if job.picture {
-            (None, pane_shell::thumbnail_rgba(&job.path, PIXELS).map_or(Content::Icon, Content::Image))
+            (None, pane_shell::thumbnail_rgba(&job.path, job.pixels).map_or(Content::Icon, Content::Image))
         } else {
             let content = match read_text(&job.path, job.max_bytes) {
                 Some((text, truncated)) => Content::Text { text, truncated },
-                None => pane_shell::thumbnail_rgba(&job.path, PIXELS).map_or(Content::Icon, Content::Image),
+                None => pane_shell::thumbnail_rgba(&job.path, job.pixels).map_or(Content::Icon, Content::Image),
             };
             (None, content)
         };

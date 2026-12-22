@@ -130,7 +130,8 @@ pub struct Sizes {
 }
 
 impl Sizes {
-    pub fn start(host: &ScriptHost) -> (Sizes, impl Future<Output = ()> + use<>) {
+    /// `name`: the shared value it publishes, one for each side of a split.
+    pub fn start(host: &ScriptHost, name: &str) -> (Sizes, impl Future<Output = ()> + use<>) {
         let counts: Slot = Arc::default();
         let sizes: Slot = Arc::default();
         let cache: Cache = Arc::default();
@@ -155,7 +156,7 @@ impl Sizes {
             sizes,
             cache,
             local: Rc::default(),
-            out: host.shared("sizes", Value::Nil),
+            out: host.shared(name, Value::Nil),
             done_rx: RefCell::new(Some(done_rx)),
         };
         let publish = publish(sizes.out.clone(), sizes.local.clone(), rx, done_tx);

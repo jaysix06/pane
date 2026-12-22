@@ -283,15 +283,28 @@ local function legend_item(c: any, index: number): Node
 	}
 end
 
-local function legend(): Node
+local function legend(side: number): Node
 	local items = {}
 	for i, c in theme.categories do
 		table.insert(items, legend_item(c, i))
 	end
-	return ui.grid { cols = 3, gap_x = 6, gap_y = 0, w_full = true, table.unpack(items) }
+	-- Fewer columns where there's no room for the names (half a split).
+	local columns = ui.state(`overview_legend{side}`, 3)
+	return ui.grid {
+		cols = function()
+			return columns:get()
+		end,
+		gap_x = 6,
+		gap_y = 0,
+		w_full = true,
+		on_resize = function(size)
+			columns:set(math.clamp(math.floor(size.w / 215), 1, 3))
+		end,
+		table.unpack(items),
+	}
 end
 
-local function hero(): Node
+local function hero(side: number): Node
 	return common.card {
 		w_full = true,
 		p = 24,
@@ -376,7 +389,7 @@ local function hero(): Node
 			},
 		},
 		ui.div { h = 1, w_full = true, bg = "$border.subtle" },
-		legend(),
+		legend(side),
 	}
 end
 
@@ -694,7 +707,7 @@ local function first_run(): Node
 	)
 end
 
-return function(): Node
+return function(side: number): Node
 	return ui.scroll {
 		grow = 1,
 		w_full = true,
@@ -713,7 +726,7 @@ return function(): Node
 			gap = 18,
 			drives_row(),
 			instant_banner(),
-			hero(),
+			hero(side),
 			drill_panel(),
 			first_run(),
 			cleanup_section(),
