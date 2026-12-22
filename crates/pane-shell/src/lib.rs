@@ -24,7 +24,7 @@ pub mod recycle;
 mod win;
 
 #[cfg(windows)]
-pub use context_menu::{MenuOutcome, show_background_menu, show_context_menu};
+pub use context_menu::{MenuOutcome, invoke_verb, show_background_menu, show_context_menu};
 #[cfg(windows)]
 pub use icons::{Icon, icon_rgba, thumbnail_rgba};
 #[cfg(windows)]

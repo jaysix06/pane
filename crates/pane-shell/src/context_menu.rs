@@ -89,6 +89,44 @@ pub fn show_background_menu(hwnd: HWND, folder: &Path) -> windows::core::Result<
     track(hwnd, &menu, Some(folder), CMF_NORMAL)
 }
 
+/// Runs the shell verb `verb` on `paths` (all in one folder) without a menu:
+/// "properties" (one sheet for them all, as Explorer's Alt+Enter), "openas"
+/// (Open with). The sheet or dialog shows on the shell's own thread.
+pub fn invoke_verb(hwnd: HWND, paths: &[PathBuf], verb: &str) -> windows::core::Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    init_com();
+    let pidls = paths.iter().map(|p| parse(p)).collect::<windows::core::Result<Vec<_>>>()?;
+    // SAFETY: as in show_context_menu: the pidls outlive every use below.
+    unsafe {
+        let folder: IShellFolder = SHBindToParent(pidls[0].0, None)?;
+        let children: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| ILFindLastID(p.0).cast_const()).collect();
+        let menu: IContextMenu = folder.GetUIObjectOf(hwnd, &children, None)?;
+        // Some handlers only answer verbs once their menu has been built.
+        let hmenu = CreatePopupMenu()?;
+        let _ = menu.QueryContextMenu(hmenu, 0, FIRST_ID, LAST_ID, CMF_NORMAL);
+        let narrow: Vec<u8> = verb.bytes().chain(std::iter::once(0)).collect();
+        let wide_verb: Vec<u16> = verb.encode_utf16().chain(std::iter::once(0)).collect();
+        let dir = paths[0].parent().map(wide);
+        let mut info = CMINVOKECOMMANDINFOEX {
+            cbSize: size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+            fMask: CMIC_MASK_UNICODE,
+            hwnd,
+            lpVerb: PCSTR(narrow.as_ptr()),
+            lpVerbW: PCWSTR(wide_verb.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if let Some(dir) = &dir {
+            info.lpDirectoryW = PCWSTR(dir.as_ptr());
+        }
+        let result = menu.InvokeCommand((&raw mut info).cast());
+        let _ = DestroyMenu(hmenu);
+        result
+    }
+}
+
 /// Fills, shows and runs `menu` at the pointer.
 fn track(
     hwnd: HWND,

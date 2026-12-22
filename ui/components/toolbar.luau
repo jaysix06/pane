@@ -333,33 +333,76 @@ local function path_pill(): Node
 end
 
 -- Details / List / Grid as three icon buttons in a well.
-local function view_switch(): Node
-	local function view_button(view: string, icon: string, label: string): Node
-		return common.icon_button {
-			label = label,
-			icon = icon,
-			size = 28,
-			on_click = function()
-				ui.invoke("set_view", view)
-			end,
-			active = function()
+-- View: the layout (Details, List, Grid) and what shows, in one menu, as
+-- Explorer's View menu: hidden items, extensions, check boxes, folders
+-- first, folder sizes and the preview pane were scattered over More, the
+-- settings and three buttons before.
+local function view_menu(): Node
+	local open = ui.state("view_menu_open", false)
+	local entry, line = common.menu_entry, common.menu_line
+	local function layout(view: string, label: string, id: string): Node
+		return entry(label, function()
+			ui.invoke("set_view", view)
+		end, {
+			checked = function()
 				return state.view() == view
 			end,
-		}
+			key = function()
+				return shortcuts.key(id)
+			end,
+		})
 	end
-	return ui.row {
-		gap = 2,
-		p = 2,
-		rounded = "$radius.md",
-		bg = "$surface.sunken",
-		border = 1,
-		border_color = "$border.subtle",
-		role = "radiogroup",
-		label = "Layout",
-		view_button("details", "details", "Details"),
-		view_button("list", "list", "List"),
-		view_button("grid", "grid", "Grid"),
-	}
+	local function shown(label: string, setting: string, id: string?): Node
+		return entry(label, function()
+			ui.invoke("set_setting", { key = setting, value = not state.setting(setting) })
+		end, {
+			checked = function()
+				return state.setting(setting) == true
+			end,
+			key = if id
+				then function()
+					return shortcuts.key(id)
+				end
+				else nil,
+		})
+	end
+	return ui.menu(common.menu_props {
+		open = open,
+		label = "View",
+		anchor = ui.button {
+			label = "View",
+			on_click = ui.toggle(open),
+			h = 30,
+			px = 9,
+			gap = 6,
+			items = "center",
+			shrink = 0,
+			rounded = "$radius.md",
+			bg = "#00000000",
+			color = "$text.secondary",
+			hover = { bg = "$hover", color = "$text.primary" },
+			active = { bg = "$pressed" },
+			-- The layout on screen, at a glance.
+			ui.switch(function()
+				return state.view()
+			end, {
+				details = icons.icon("details", 15),
+				list = icons.icon("list", 15),
+				grid = icons.icon("grid", 15),
+			}),
+			ui.text { "View", text_size = 12.5 },
+		},
+		layout("details", "Details", "view_details"),
+		layout("list", "List", "view_list"),
+		layout("grid", "Grid", "view_grid"),
+		line(),
+		shown("Preview pane", "preview_pane", "preview"),
+		shown("Hidden items", "show_hidden"),
+		shown("File name extensions", "show_extensions"),
+		shown("Item check boxes", "item_checkboxes"),
+		shown("Folders first", "folders_first"),
+		shown("Folder sizes", "folder_sizes"),
+	})
 end
 
 -- A button with an icon and a word: the command row's buttons. `primary`
@@ -464,6 +507,58 @@ end
 
 -- Commands for what's selected. Nothing on the row is ever disabled: what
 -- doesn't apply isn't shown.
+-- More for the selection, as Explorer's "…": what Windows itself does with
+-- files (Open with, Properties), a terminal in a folder, its path. Inside a
+-- zip only the path: nothing there is on disk for Windows.
+local function selection_more(): Node
+	local open = ui.state("selection_more_open", false)
+	local entry, line = common.menu_entry, common.menu_line
+	local function on_disk(): boolean
+		local n = state.nav:get()
+		return n ~= nil and not n.zip
+	end
+	local function one(kind: string): () -> boolean
+		return function()
+			local sel = state.sel:get()
+			return on_disk() and sel.count == 1 and (sel[kind] or 0) == 1
+		end
+	end
+	return ui.menu(common.menu_props {
+		open = open,
+		label = "More for the selection",
+		anchor = common.icon_button { label = "More for the selection", icon = "more", size = 30, on_click = ui.toggle(open) },
+		ui.show(one("files"), entry("Open with…", function()
+			ui.invoke("open_with")
+		end, { icon = "external" })),
+		ui.show(one("folders"), entry("Open in new tab", function()
+			ui.invoke("open_new_tab", state.sel:peek().focus)
+		end, { icon = "plus" })),
+		ui.show(one("folders"), entry("Open in Terminal", function()
+			ui.invoke("open_terminal")
+		end, { icon = "command" })),
+		ui.show(function()
+			local n = state.nav:get()
+			return n ~= nil and n.search ~= nil and state.sel:get().count == 1
+		end, entry("Open file location", function()
+			ui.invoke("open_location", state.sel:peek().focus)
+		end, { icon = "folder" })),
+		entry("Copy path", commands.copy_path, { icon = "link", key = function()
+			return shortcuts.key("copy_path")
+		end }),
+		entry("Invert selection", function()
+			ui.invoke("invert_selection")
+		end, { icon = "check", key = function()
+			return shortcuts.key("invert_selection")
+		end }),
+		ui.show(on_disk, line()),
+		ui.show(on_disk, entry("Properties", function()
+			ui.invoke("properties")
+		end, { icon = "info", key = function()
+			return shortcuts.key("properties")
+		end })),
+	})
+end
+
 local function selection_commands(): Node
 	return ui.row {
 		gap = 2,
@@ -496,6 +591,7 @@ local function selection_commands(): Node
 				commands.delete(ui.modifiers.shift:peek())
 			end,
 		},
+		selection_more(),
 	}
 end
 
@@ -608,7 +704,10 @@ end
 local function empty_bin_button(): Node
 	return ui.show(function()
 		local n = state.nav:get()
-		return n ~= nil and n.recycle == true and state.sel:get().count == 0 and state.rows:len() > 0
+		-- Anything in the bin, shown or filtered away (the sidebar's count).
+		local p = state.places:get() :: any
+		local held = (p and p.recycle and p.recycle.count or 0) > 0 or state.rows:len() > 0
+		return n ~= nil and n.recycle == true and state.sel:get().count == 0 and held
 	end, text_button {
 		label = "Empty Recycle Bin",
 		icon = "trash",
@@ -765,16 +864,6 @@ end
 
 local function more_menu(): Node
 	local open = ui.state("more_menu_open", false)
-	local function toggle_setting(name: string): () -> ()
-		return function()
-			ui.invoke("set_setting", { key = name, value = not state.setting(name) })
-		end
-	end
-	local function setting_on(name: string): () -> boolean
-		return function()
-			return state.setting(name) == true
-		end
-	end
 	return ui.menu(common.menu_props {
 		open = open,
 		label = "More",
@@ -783,16 +872,22 @@ local function more_menu(): Node
 			customize.open:set(true)
 		end, "palette"),
 		common.separator(),
-		common.check_item("Hidden items", setting_on("show_hidden"), toggle_setting("show_hidden")),
-		common.check_item("File name extensions", setting_on("show_extensions"), toggle_setting("show_extensions")),
-		common.check_item("Folders first", setting_on("folders_first"), toggle_setting("folders_first")),
-		common.separator(),
 		common.menu_item("Pin to Quick access", function()
 			ui.invoke("pin_current")
 		end, "pin"),
 		common.menu_item("Select all", function()
 			ui.invoke("select_all")
 		end, "check"),
+		common.menu_entry("Invert selection", function()
+			ui.invoke("invert_selection")
+		end, { icon = "check", key = function()
+			return shortcuts.key("invert_selection")
+		end }),
+		common.menu_entry("New window", function()
+			ui.invoke("new_window")
+		end, { icon = "plus", key = function()
+			return shortcuts.key("new_window")
+		end }),
 		ui.show(
 			function()
 				local s = state.storage:get()
@@ -844,7 +939,7 @@ local function nav_bar(): Node
 			path_pill(),
 			ui.show(function()
 				local n = state.nav:get()
-				return n ~= nil and not n.overview and not n.this_pc and not n.recycle
+				return n ~= nil and not n.overview and not n.this_pc
 			end, search_box()),
 			more_menu(),
 		},
@@ -877,7 +972,7 @@ local function command_row(): Node
 			end, new_menu()),
 			empty_bin_button(),
 			sort_menu(),
-			view_switch(),
+			view_menu(),
 			common.icon_button {
 				label = "Preview pane (Alt+P)",
 				icon = "preview",

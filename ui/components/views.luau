@@ -163,6 +163,21 @@ local function item_menu(i: number, r: state.Row): { Node }
 			ui.invoke("open_new_tab", i)
 		end, { icon = "plus" }))
 	end
+	if one and not r.dir and not zip then
+		table.insert(items, entry("Open with…", function()
+			ui.invoke("open_with")
+		end, { icon = "external" }))
+	end
+	if one and n ~= nil and n.search then
+		table.insert(items, entry("Open file location", function()
+			ui.invoke("open_location", i)
+		end, { icon = "folder" }))
+	end
+	if folder and not zip then
+		table.insert(items, entry("Open in Terminal", function()
+			ui.invoke("open_terminal")
+		end, { icon = "command" }))
+	end
 	table.insert(items, line())
 	if not zip then
 		table.insert(items, entry("Cut", commands.cut, { icon = "cut", key = key("cut") }))
@@ -191,6 +206,9 @@ local function item_menu(i: number, r: state.Row): { Node }
 		end, { icon = "pin" }))
 	end
 	table.insert(items, line())
+	table.insert(items, entry("Properties", function()
+		ui.invoke("properties")
+	end, { icon = "info", key = key("properties") }))
 	table.insert(items, entry("Show more options", function()
 		ui.invoke("shell_menu")
 	end, { icon = "more" }))
@@ -277,6 +295,9 @@ local function folder_menu(): { Node }?
 	table.insert(items, entry("Select all", function()
 		ui.invoke("select_all")
 	end, { icon = "check", key = key("select_all") }))
+	table.insert(items, entry("Invert selection", function()
+		ui.invoke("invert_selection")
+	end, { icon = "check", key = key("invert_selection") }))
 	table.insert(items, entry("Refresh", function()
 		ui.invoke("refresh")
 	end, { icon = "refresh", key = key("refresh") }))
@@ -284,7 +305,13 @@ local function folder_menu(): { Node }?
 		table.insert(items, entry("Pin to Quick access", function()
 			ui.invoke("pin_current")
 		end, { icon = "pin" }))
+		table.insert(items, entry("Open in Terminal", function()
+			ui.invoke("open_terminal")
+		end, { icon = "command" }))
 		table.insert(items, line())
+		table.insert(items, entry("Properties", function()
+			ui.invoke("properties")
+		end, { icon = "info", key = key("properties") }))
 		table.insert(items, entry("Show more options", function()
 			ui.invoke("shell_background_menu")
 		end, { icon = "more" }))
@@ -668,6 +695,11 @@ local function item_handlers(index: () -> number, row: () -> state.Row, whole: b
 		drag_preview_anchor = { 0, 0.5 },
 		drag_preview_offset = { 14, 0 },
 		drag_export = function(payload: Drag)
+			-- A zip's items have no file of their own for other apps to take.
+			local n = state.nav:peek()
+			if n and n.zip then
+				return nil
+			end
 			return { files = payload.paths }
 		end,
 		drop_when = function(payload: any)

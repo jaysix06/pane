@@ -88,8 +88,8 @@ pub fn recycle_bin_info() -> Option<(u64, u64)> {
     Some((info.i64NumItems.max(0) as u64, info.i64Size.max(0) as u64))
 }
 
-/// Opens the Recycle Bin in File Explorer, which can restore what's in it
-/// (Pane doesn't browse it). explorer.exe itself, so it never comes back
+/// Opens the Recycle Bin in File Explorer (the sidebar menu's "Open in File
+/// Explorer"; Pane browses it itself). explorer.exe itself, so it never comes back
 /// to Pane as the default file manager.
 pub fn open_recycle_bin() -> bool {
     std::process::Command::new("explorer.exe").arg("shell:RecycleBinFolder").spawn().is_ok()

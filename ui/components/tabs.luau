@@ -18,6 +18,10 @@ local function index_of(id: number): number?
 	return nil
 end
 
+-- The tab menu's look: wide enough for "Reopen closed tab  Ctrl+Shift+T".
+local tab_menu_style = table.clone(common.menu_style)
+tab_menu_style.min_w = 270
+
 local function tab_view(tab: state.Tab): Node
 	local active = ui.computed(function()
 		return index_of(tab.id) == state.active:get()
@@ -58,6 +62,60 @@ local function tab_view(tab: state.Tab): Node
 		end,
 		hover = { bg = "$hover" },
 		on_click = on_tab("switch_tab"),
+		-- Its own menu, as a browser's tabs have.
+		context_menu = function()
+			local entry, line = common.menu_entry, common.menu_line
+			local count = #state.tabs:peek()
+			local i = index_of(tab.id) or 0
+			local items: { Node } = {
+				entry("Duplicate tab", on_tab("duplicate_tab"), { icon = "copy" }),
+				entry("New tab", function()
+					ui.invoke("new_tab")
+				end, { icon = "plus", key = function()
+					return "Ctrl+T"
+				end }),
+				line(),
+				entry("Close tab", on_tab("close_tab"), { icon = "close", key = function()
+					return "Ctrl+W"
+				end }),
+			}
+			if count > 1 then
+				table.insert(items, entry("Close other tabs", on_tab("close_other_tabs")))
+			end
+			if i < count then
+				table.insert(items, entry("Close tabs to the right", on_tab("close_tabs_right")))
+			end
+			table.insert(items, line())
+			table.insert(items, entry("Reopen closed tab", function()
+				ui.invoke("reopen_tab")
+			end, { icon = "back", key = function()
+				return "Ctrl+Shift+T"
+			end }))
+			return items
+		end,
+		context_menu_style = tab_menu_style,
+		-- Files dropped on a tab go to its folder; a drag resting on a tab
+		-- switches to it, so it can go on to a folder there.
+		drop_when = function(payload: any)
+			return type(payload) == "table" and payload.paths ~= nil and string.sub(tab.path, 1, 2) ~= "::"
+		end,
+		on_drop = function(payload: any)
+			ui.invoke("drop", { paths = payload.paths, target = tab.path, copy = ui.modifiers.control:peek() })
+		end,
+		on_file_drop = function(files)
+			if string.sub(tab.path, 1, 2) == "::" then
+				return
+			end
+			local paths = {}
+			for _, f in files do
+				table.insert(paths, f.path)
+			end
+			ui.invoke("drop", { paths = paths, target = tab.path, copy = ui.modifiers.control:peek() })
+		end,
+		on_drag_spring = function()
+			on_tab("switch_tab")()
+			return true
+		end,
 		-- Middle click closes, as in a browser.
 		on_aux_click = function(e)
 			if e.button == "middle" then

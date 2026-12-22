@@ -2,6 +2,18 @@
 
 Where Pane is and what comes next. Latest release: **0.4.1** (the sidebar runs up to the navigation bar and the command row shows the folder's name; 0.4.0 brought the Recycle Bin inside Pane, and Pane's own right-click menus; 0.3.0 brought drag-select, resizable columns and preview pane, item checkboxes, instant whole-drive search and zip browsing; 0.2.x brought Settings, folder search, session restore, the folder view redesign, and Milestone 6's polish and performance).
 
+**Not released yet (after 0.4.1):**
+
+- *Live counts and sizes.* Each open folder is watched with its subfolders (`pane_fs::watch_tree`), so a folder emptied from outside reads "Empty" and size bars move without F5. Only the subfolders that changed are recounted (`sizes.rs`: `changed`, `invalidate`); Pane's own operations clear what they touched. F5 still re-measures everything. A selected folder's size is in the selection chip once known.
+- *The Recycle Bin opens at once.* It is read in the background 1.5 s after start and again when a bin folder changes (`bin.rs`, `watch_tree` on each `$Recycle.Bin\<SID>`). Drives are read in parallel, fixed and removable only (network drives had stalled the first read). The sidebar count comes from the same read. Measured: 7.6 ms the first time, 0.4 ms after.
+- *Calmer start-up.* Drives, saved scans and the helper service are read on a thread (`storage.rs`) instead of before the first frame. The storage meter skips its animation when nothing changed.
+- *Filter as you type.* The search box filters the folder (or the Recycle Bin) as you type: every word, any case, `*` and `?` work; "N of M items" shows while filtered; Enter still searches subfolders. Navigating clears it.
+- *Menus where Windows users look.* A View menu in the command row (Details, List, Grid with Ctrl+Shift+1/2/3; Preview pane, Hidden items, File name extensions, Item check boxes, Folders first, Folder sizes). A ⋯ menu after Delete for the selection (Open with…, Open in new tab, Open in Terminal, Open file location, Copy path, Invert selection, Properties). Settings and About sit at the sidebar's foot. The footer no longer repeats the item count and selection.
+- *Explorer things Pane lacked.* Properties (Alt+Enter) and Open with… use Windows' own sheets (`pane_shell::invoke_verb`). Open in Terminal (Windows Terminal, else PowerShell). Invert selection (Ctrl+I). New window (Ctrl+N). Reopen closed tab (Ctrl+Shift+T, last 20). A tab's right-click menu: Duplicate, New, Close, Close others, Close to the right, Reopen closed. Files dropped on a tab go to its folder, and holding a drag over a tab switches to it. Open file location for search results.
+- *Narrow windows.* The preview pane gives way (down to 220) before the file list drops below 360, so a window snapped to half the screen keeps its names.
+- Fixed: a watcher's stop handle was closed twice (by the thread and the owner), which could close an unrelated handle.
+- Checked on screen in the dev build: live "Empty" and size bars, the filter (folder and bin), the bin opening at once and updating live, Restore, the View menu and its keys, the tab menu with duplicate, close and reopen, Ctrl+I, the folder size in the chip, Properties, New window, Open in Terminal (PowerShell here; Windows Terminal isn't installed), the sidebar Settings button, and dragging a file from Pane onto Notepad. Not checked: Open with…, dropping onto a tab, the ⋯ selection menu's entries one by one.
+
 **In 0.4.1:** the command row sits over the folder view only, so the sidebar runs up to the navigation bar with no empty strip above it, and the row's left side shows the folder's name and item count while nothing is selected. Checked on screen in the dev build in a folder; not with a selection or in the Recycle Bin.
 
 **In 0.4.0:** the Recycle Bin in Pane (browse, restore, delete for good, empty), Pane's own right-click menus with Explorer's behind Show more options, Copy path (Ctrl+Shift+C), Paste into folder, and a fix for a drag-select rectangle that started after double-clicking into a folder (each below). The menus and the double-click fix were checked on screen in the dev build; the Recycle Bin view was not.
@@ -117,7 +129,7 @@ The toolbar shows ten unlabeled icons at all times, half of them disabled with n
 Left for later from Milestone 6:
 
 - [ ] Memory with 100k files: rows are built as script values all at once; build them for what's on screen (or more compactly) instead.
-- [ ] Start-up animations keep the window drawing for about 1.5 s after launch.
+- [ ] Start-up animations keep the window drawing for about 1.5 s after launch. (The storage meter no longer re-animates unchanged bands, and drives and scans load off the UI thread.)
 - [x] Drives that arrive or go (a USB stick) show at once: a hidden window on its own thread hears `WM_DEVICECHANGE` (`pane_shell::watch_devices`), and the sidebar reads the drives 0.8 s later. Free space other apps change is read every 60 s (was 15 s); Pane's own operations read it as they end. Not checked with a real stick.
 - [ ] Measure a cold start (empty shader cache) with DXC against FXC on this machine.
 
@@ -126,7 +138,7 @@ Left for later from Milestone 6:
 - [x] Drag-select (rubber band) in the file views: a press on empty space (in details view, anywhere on a row but its icon and name, as in Explorer) and a drag draws an amber rectangle and selects what it touches; Ctrl or Shift keeps the selection there was. The list scrolls while the pointer is past its top or bottom. The rows covered are worked out in `views.luau` (`covered`) and sent as ranges (`marquee_begin`, `marquee`, `marquee_end`; `Selection::marquee`, tested). Not checked on screen: a release outside the window may leave the rectangle until the next press.
 - [x] Resizable columns in details view: drag the hairline left of Date modified, Kind or Size (60–480 points, saved as `col_date`, `col_kind`, `col_size`); a double click puts one back. Name takes the rest.
 - [x] Grid view: long names without spaces wrap to two lines (zero-width spaces after `_ - .`, or every 10 letters, in the shown name only).
-- [ ] Test drag and drop to and from other apps (desktop, Explorer)
+- [ ] Test drag and drop to and from other apps (desktop, Explorer). From Pane onto Notepad works.
 - [ ] Test the temp-files "Clear…" button on a machine where deleting temp files is fine
 - [ ] Code-sign the installer so Windows SmartScreen stops warning (needs a paid certificate)
 - [x] Confirm the tester's two storage-bar reports are fixed in 0.1.2

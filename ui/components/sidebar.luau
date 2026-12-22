@@ -8,6 +8,8 @@ local common = require("./common")
 local icons = require("./icons")
 local meter = require("./meter")
 local update_modal = require("./update_modal")
+local about = require("./about")
+local shortcuts = require("../shortcuts")
 
 local function is_here(path: string): () -> boolean
 	return function()
@@ -469,6 +471,39 @@ local function update_card(): Node
 	)
 end
 
+-- The sidebar's foot, as in Windows 11's own apps: Settings always one
+-- click away (it was only in More), and About beside it.
+local function footer(): Node
+	return ui.row {
+		w_full = true,
+		px = 8,
+		pt = 4,
+		pb = 8,
+		gap = 2,
+		items = "center",
+		ui.button {
+			label = "Settings",
+			tooltip = shortcuts.hint("settings"),
+			on_click = function()
+				shortcuts.open_settings()
+			end,
+			grow = 1,
+			h = 32,
+			px = 12,
+			gap = 10,
+			items = "center",
+			rounded = "$radius.md",
+			bg = "#00000000",
+			color = "$text.secondary",
+			hover = { bg = "$hover", color = "$text.primary" },
+			active = { bg = "$pressed" },
+			icons.icon("settings", 17),
+			ui.text { "Settings", text_size = 13, grow = 1 },
+		},
+		common.icon_button { label = "About Pane", icon = "info", on_click = about.show, size = 32 },
+	}
+end
+
 return function(): Node
 	return ui.column {
 		w = 240,
@@ -515,6 +550,8 @@ return function(): Node
 			end),
 		},
 	},
-		ui.div { w_full = true, px = 8, pb = 8, update_card() },
+		ui.div { w_full = true, px = 8, pb = 4, update_card() },
+		ui.div { h = 1, mx = 16, bg = "$border.subtle", shrink = 0 },
+		footer(),
 	}
 end

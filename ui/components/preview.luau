@@ -228,10 +228,13 @@ local function item(): Node
 	}
 end
 
+-- In a narrow window (one snapped to half the screen) the pane gives way
+-- before the file list does, down to its smallest width.
 return function(): Node
 	return ui.column {
 		w = width,
-		shrink = 0,
+		shrink = 1,
+		min_w = MIN_W,
 		relative = true,
 		h_full = true,
 		min_h = 0,

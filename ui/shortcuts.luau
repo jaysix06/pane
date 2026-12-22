@@ -42,9 +42,14 @@ M.list = {
 	{ id = "search", label = "Search this folder", keys = { "ctrl+f", "f3", "ctrl+e" }, run = focus_search },
 	{ id = "new_tab", label = "New tab", keys = { "ctrl+t" }, run = function() ui.invoke("new_tab") end },
 	{ id = "close_tab", label = "Close tab", keys = { "ctrl+w" }, run = function() ui.invoke("close_tab") end },
+	{ id = "reopen_tab", label = "Reopen closed tab", keys = { "ctrl+shift+t" }, run = function() ui.invoke("reopen_tab") end },
+	{ id = "new_window", label = "New window", keys = { "ctrl+n" }, run = function() ui.invoke("new_window") end },
 	{ id = "next_tab", label = "Next tab", keys = { "ctrl+tab" }, run = function() ui.invoke("next_tab") end },
 	{ id = "prev_tab", label = "Previous tab", keys = { "ctrl+shift+tab" }, run = function() ui.invoke("prev_tab") end },
 	{ id = "select_all", label = "Select all", keys = { "ctrl+a" }, run = function() ui.invoke("select_all") end },
+	{ id = "invert_selection", label = "Invert selection", keys = { "ctrl+i" }, run = function() ui.invoke("invert_selection") end },
+	{ id = "properties", label = "Properties", keys = { "alt+enter" }, run = function() ui.invoke("properties") end },
+	{ id = "open_terminal", label = "Open in Terminal", keys = {}, run = function() ui.invoke("open_terminal") end },
 	{ id = "copy", label = "Copy", keys = { "ctrl+c" }, run = commands.copy },
 	{ id = "cut", label = "Cut", keys = { "ctrl+x" }, run = commands.cut },
 	{ id = "copy_path", label = "Copy path", keys = { "ctrl+shift+c" }, run = commands.copy_path },
@@ -58,6 +63,9 @@ M.list = {
 		keys = { "shift+delete" },
 		run = function() commands.delete(true) end,
 	},
+	{ id = "view_details", label = "Details layout", keys = { "ctrl+shift+1" }, run = function() ui.invoke("set_view", "details") end },
+	{ id = "view_list", label = "List layout", keys = { "ctrl+shift+2" }, run = function() ui.invoke("set_view", "list") end },
+	{ id = "view_grid", label = "Grid layout", keys = { "ctrl+shift+3" }, run = function() ui.invoke("set_view", "grid") end },
 	{ id = "preview", label = "Show or hide the preview pane", keys = { "alt+p" }, run = function() toggle_setting("preview_pane") end },
 	{ id = "settings", label = "Settings", keys = { "ctrl+," }, run = function() M.open_settings() end },
 } :: { Command }
@@ -85,6 +93,11 @@ function M.key_of(e: any): string?
 		return nil
 	end
 	key = NAMES[key] or key
+	-- Shift with a digit reports the symbol over it (US keys): Ctrl+Shift+1
+	-- for the Details layout should still read as 1.
+	if e.shift then
+		key = ({ ["!"] = "1", ["@"] = "2", ["#"] = "3", ["$"] = "4" } :: { [string]: string })[key] or key
+	end
 	local parts = {}
 	if e.ctrl or e.meta then
 		table.insert(parts, "ctrl")

@@ -21,7 +21,7 @@ mod thumbs;
 mod updates;
 mod windows;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pane_fs::SortKey;
@@ -173,6 +173,32 @@ fn register_actions(host: &ScriptHost, app: &AppRef, window: zgx_desktop::Window
             app::switch_tab(a, i);
         }
     });
+    // The tab strip's own menu, and Ctrl+Shift+T. { index } from 1.
+    on("reopen_tab", |a, _| app::reopen_closed_tab(a));
+    on("duplicate_tab", |a, arg| {
+        let i = index_arg(arg).unwrap_or_else(|| a.borrow().active);
+        app::duplicate_tab(a, i);
+    });
+    on("close_other_tabs", |a, arg| {
+        let i = index_arg(arg).unwrap_or_else(|| a.borrow().active);
+        app::close_other_tabs(a, i, false);
+    });
+    on("close_tabs_right", |a, arg| {
+        let i = index_arg(arg).unwrap_or_else(|| a.borrow().active);
+        app::close_other_tabs(a, i, true);
+    });
+    // Ctrl+N: another Pane window at the folder on screen.
+    on("new_window", |a, _| {
+        let folder = a.borrow().tab().history.current.folder().map(Path::to_path_buf);
+        let Ok(exe) = std::env::current_exe() else { return };
+        let mut cmd = std::process::Command::new(exe);
+        if let Some(f) = folder.filter(|f| pane_fs::zip::split(f).is_none()) {
+            cmd.arg(f);
+        }
+        if cmd.spawn().is_err() {
+            a.borrow().toast("Couldn't open another window.");
+        }
+    });
     on("next_tab", |a, _| app::cycle_tab(a, 1));
     on("prev_tab", |a, _| app::cycle_tab(a, -1));
     {
@@ -192,6 +218,7 @@ fn register_actions(host: &ScriptHost, app: &AppRef, window: zgx_desktop::Window
         }
     });
     on("select_all", |a, _| app::select_all(a));
+    on("invert_selection", |a, _| app::invert_selection(a));
     on("select_none", |a, _| app::select_none(a));
     // Drag-select: { keep } to start, { ranges = { {from, to}, ... } } (rows
     // from 1) as it moves, nothing at the end.
@@ -427,6 +454,32 @@ fn register_ops_actions(host: &ScriptHost, app: &AppRef, ops: &ops::OpsRef) {
             app::ensure_selected(a, i);
         }
     });
+    // Windows' Properties for the selection, or the folder when nothing
+    // is selected (Alt+Enter); Open with for one file.
+    on("properties", |a, _, _| shell_verb(a, "properties", true));
+    on("open_with", |a, _, _| shell_verb(a, "openas", false));
+    // A terminal in the folder selected, or the one on screen.
+    on("open_terminal", |a, _, _| {
+        let folder = {
+            let app = a.borrow();
+            let tab = app.tab();
+            let picked = tab.selected_paths();
+            match picked.as_slice() {
+                [one] if one.is_dir() => Some(one.clone()),
+                _ => tab.history.current.folder().map(Path::to_path_buf),
+            }
+        };
+        let Some(folder) = folder.filter(|f| f.is_dir()) else { return };
+        if !open_terminal(&folder) {
+            a.borrow().toast("Couldn't open a terminal there.");
+        }
+    });
+    // A search result's own folder, with it selected. { index } from 1.
+    on("open_location", |a, _, arg| {
+        if let Some(i) = index_arg(arg) {
+            app::open_location(a, i);
+        }
+    });
     // The selection's full paths on the clipboard as text, one per line.
     on("copy_path", |a, _, _| {
         let paths = a.borrow().tab().selected_paths();
@@ -616,4 +669,45 @@ fn ui_dir() -> PathBuf {
         return dir;
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ui")
+}
+
+/// Runs a shell verb on the selection (`or_folder`: on the folder on screen
+/// when nothing is selected). Not inside a zip or the Recycle Bin, whose
+/// items aren't where the shell would look.
+fn shell_verb(app: &AppRef, verb: &str, or_folder: bool) {
+    if app::showing_zip(app) || app.borrow().tab().history.current == Location::RecycleBin {
+        return;
+    }
+    let paths = {
+        let a = app.borrow();
+        let tab = a.tab();
+        let mut paths = tab.selected_paths();
+        if paths.is_empty() && or_folder {
+            paths.extend(tab.history.current.folder().map(Path::to_path_buf));
+        }
+        paths
+    };
+    if let Err(e) = pane_shell::invoke_verb(pane_shell::active_window(), &paths, verb) {
+        eprintln!("[pane] {verb}: {e}");
+    }
+}
+
+/// Windows Terminal at `folder`, or PowerShell where Terminal isn't
+/// installed. PowerShell goes through `start` so it gets a console of its
+/// own rather than Pane's output handles (a debug run's log, say).
+fn open_terminal(folder: &Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let wt = Command::new("wt.exe").arg("-d").arg(folder).spawn();
+    wt.is_ok()
+        || Command::new("cmd.exe")
+            .args(["/c", "start", "", "powershell.exe"])
+            .current_dir(folder)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .is_ok()
 }

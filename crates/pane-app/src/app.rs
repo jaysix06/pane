@@ -217,6 +217,8 @@ pub struct App {
     pub tasks: TaskSpawner,
     watcher: Option<(PathBuf, pane_fs::Watcher)>,
     watch_tx: UnboundedSender<(PathBuf, pane_fs::Changes)>,
+    /// Where the tabs closed lately were, latest last (Ctrl+Shift+T).
+    closed: Vec<Location>,
     /// The Recycle Bin, read in the background and kept current (bin.rs).
     pub bin: crate::bin::Bin,
     save_pending: bool,
@@ -312,6 +314,7 @@ impl App {
             watcher: None,
             watch_tx,
             bin: crate::bin::Bin::default(),
+            closed: Vec::new(),
             save_pending: false,
             session_path,
             session_pending: false,
@@ -1222,13 +1225,76 @@ pub fn close_tab(app: &AppRef, i: usize) -> bool {
         if i >= a.tabs.len() {
             return true;
         }
-        a.tabs.remove(i);
+        let gone = a.tabs.remove(i);
+        remember_closed(&mut a, gone);
         if a.active > i || a.active >= a.tabs.len() {
             a.active = a.active.saturating_sub(1);
         }
     }
     show_active(app);
     true
+}
+
+/// Keeps where a closed tab was, to reopen (the last 20).
+fn remember_closed(a: &mut App, tab: Tab) {
+    let at = match &tab.history.current {
+        Location::Search { root, .. } => Location::Folder(root.clone()),
+        other => other.clone(),
+    };
+    a.closed.push(at);
+    if a.closed.len() > 20 {
+        a.closed.remove(0);
+    }
+}
+
+/// Opens the tab closed last again (Ctrl+Shift+T).
+pub fn reopen_closed_tab(app: &AppRef) {
+    let Some(at) = app.borrow_mut().closed.pop() else { return };
+    new_tab_at(app, at, true);
+}
+
+/// A second tab at tab `i`'s place, beside it.
+pub fn duplicate_tab(app: &AppRef, i: usize) {
+    let at = {
+        let mut a = app.borrow_mut();
+        let Some(tab) = a.tabs.get(i) else { return };
+        let at = tab.history.current.clone();
+        a.active = i;
+        at
+    };
+    new_tab_at(app, at, true);
+}
+
+/// Closes every tab but `i` (`right_only`: only those after it).
+pub fn close_other_tabs(app: &AppRef, i: usize, right_only: bool) {
+    {
+        let mut a = app.borrow_mut();
+        if i >= a.tabs.len() {
+            return;
+        }
+        let tabs = std::mem::take(&mut a.tabs);
+        let mut kept = Vec::new();
+        for (n, tab) in tabs.into_iter().enumerate() {
+            if n == i || (right_only && n < i) {
+                kept.push(tab);
+            } else {
+                remember_closed(&mut a, tab);
+            }
+        }
+        a.active = if right_only { i } else { 0 };
+        a.tabs = kept;
+    }
+    show_active(app);
+}
+
+/// Ctrl+I: selects what wasn't, and deselects what was.
+pub fn invert_selection(app: &AppRef) {
+    {
+        let mut a = app.borrow_mut();
+        let len = a.tab().entries.len();
+        a.tab_mut().selection.invert(len);
+    }
+    publish_selection(app);
 }
 
 pub fn switch_tab(app: &AppRef, i: usize) {
@@ -1288,6 +1354,15 @@ pub fn click(app: &AppRef, i: usize, ctrl: bool, shift: bool) {
 /// new folder, whose listing arrives a moment later).
 pub fn select_name_after_load(app: &AppRef, name: &str) {
     app.borrow_mut().tab_mut().pending_select = Some(name.to_string());
+}
+
+/// Goes to the folder row `i` (a search result) is in, and selects it there.
+pub fn open_location(app: &AppRef, i: usize) {
+    let Some(path) = app.borrow().tab().path_of(i) else { return };
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return };
+    let name = name.to_string_lossy().into_owned();
+    navigate(app, Location::Folder(parent.to_path_buf()));
+    select_name_after_load(app, &name);
 }
 
 pub fn ensure_selected(app: &AppRef, i: usize) {

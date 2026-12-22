@@ -70,10 +70,11 @@ local function on_key(e): boolean
 	return true
 end
 
--- The footer: three cells with hairline dividers. The selection ("14 items
--- · 3 selected · 13 KB"), running file operations (ops_panel.luau), and the
--- drive's free space with a mini meter (a click opens the Overview). The
--- operations cell gives way first when the window narrows.
+-- The footer: running file operations (ops_panel.luau) and the drive's free
+-- space with a mini meter (a click opens the Overview). How many items and
+-- what's selected are in the command row already (the folder's title, the
+-- selection chip), so the footer doesn't say them again. The operations
+-- cell gives way first when the window narrows.
 
 local function divider(show: (() -> boolean)?): Node
 	local line = ui.div { w = 1, h = 14, shrink = 0, bg = "$border.subtle" }
@@ -98,28 +99,6 @@ local current_drive = ui.computed(function(): state.Place?
 	end
 	return nil
 end)
-
-local function selection_cell(): Node
-	local function text(): string
-		local s = state.status:get() :: any
-		local parts = {}
-		for _, k in { "items", "selected", "size" } do
-			if s[k] and s[k] ~= "" then
-				table.insert(parts, s[k])
-			end
-		end
-		return table.concat(parts, " · ")
-	end
-	return ui.text {
-		text,
-		color = "$text.tertiary",
-		font = "$font.mono",
-		text_size = 11.5,
-		truncate = true,
-		min_w = 0,
-		shrink = 1,
-	}
-end
 
 local function space_cell(): Node
 	local function d(): any
@@ -199,23 +178,18 @@ local function status_bar(): Node
 		items = "center",
 		border_sides = { 1, 0, 0, 0 },
 		border_color = "$border.subtle",
-		ui.row {
-			grow = 1,
-			min_w = 60,
-			shrink = 1,
-			items = "center",
-			selection_cell(),
-		},
 		ui.show(OpsPanel.active, ui.row {
 			gap = 6,
 			min_w = 0,
 			max_w = 520,
 			shrink = 100,
 			items = "center",
-			divider(),
 			OpsPanel.cell("folder"),
 		}),
-		divider(has_drive),
+		ui.div { grow = 1 },
+		divider(function()
+			return has_drive() and OpsPanel.active()
+		end),
 		ui.show(has_drive, space_cell()),
 	}
 end
@@ -312,7 +286,8 @@ return ui.column {
 						min_h = 0,
 						ui.column {
 							grow = 1,
-							min_w = 0,
+							-- Room for names before the preview pane takes more.
+							min_w = 360,
 							h_full = true,
 							Views(),
 							status_bar(),

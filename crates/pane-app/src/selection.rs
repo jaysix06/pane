@@ -116,6 +116,15 @@ impl Selection {
         }
     }
 
+    /// Selects what wasn't, and deselects what was (Ctrl+I).
+    pub fn invert(&mut self, len: usize) {
+        self.set = (0..len).filter(|i| !self.set.contains(i)).collect();
+        self.anchor = self.set.first().copied();
+        if self.focus.is_some_and(|f| f >= len) {
+            self.focus = None;
+        }
+    }
+
     /// An arrow, Page or Home/End key over `len` rows, `page` rows a page.
     /// Returns the new focus.
     pub fn move_focus(&mut self, by: Move, shift: bool, len: usize, page: usize) -> Option<usize> {
@@ -222,6 +231,17 @@ mod tests {
         assert_eq!(s.move_focus(Move::Home, true, 10, 4), Some(0));
         assert_eq!(sel(&s).len(), 10);
         assert_eq!(s.move_focus(Move::Up, false, 0, 4), None);
+    }
+
+    #[test]
+    fn invert_swaps_what_is_selected() {
+        let mut s = Selection::default();
+        s.click(1, false, false);
+        s.click(3, true, false);
+        s.invert(5);
+        assert_eq!(s.indices().collect::<Vec<_>>(), [0, 2, 4]);
+        s.invert(5);
+        assert_eq!(s.indices().collect::<Vec<_>>(), [1, 3]);
     }
 
     #[test]
